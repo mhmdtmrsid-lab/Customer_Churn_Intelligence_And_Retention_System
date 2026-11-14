@@ -105,11 +105,31 @@ churn-intelligence/
 - [x] **Phase 0: Setup & Architecture Baseline** - Repository initialization, environments, directory tree, business documentation.
 - [x] **Phase 1: Relational Data Engineering & SQL Analytics** - Normalized SQLite database (`customers`, `subscriptions`, `transactions`), schema design, reproducible ingestion loader, data dictionary, and 8 diagnostic SQL scripts with business interpretations.
 - [x] **Phase 2: Data Cleaning & Exploratory Data Analysis** - Modular cleaning pipeline in `src/preprocessing.py`, 5 documented data decisions (imputing 11 TotalCharges blanks to 0.0 for tenure=0, category standardization), executed Jupyter EDA notebook, and 9 publication-quality figures in `reports/figures/`.
-- [ ] **Phase 3: Classification Modeling & Hyperparameter Optimization** - Preprocessing pipelines, class imbalance mitigation, 4-model tuning, and model persistence.
+- [x] **Phase 3: Classification Modeling & Hyperparameter Optimization** - Leak-free `ColumnTransformer` inside scikit-learn/imblearn pipelines, 4 tuned models (Logistic Regression, KNN with SMOTE, Decision Tree, SVM) optimizing for PR-AUC via 5-fold Stratified CV, held-out test evaluation, and model persistence to `models/best_churn_model.joblib`.
 - [ ] **Phase 4: Comprehensive Model Evaluation & Benchmarking** - ROC/PR curves, confusion matrices, `model_comparison.csv`, and feature importance analysis.
 - [ ] **Phase 5: Interactive Executive Dashboard** - Production Plotly/Dash app with KPIs, churn breakdown, historical trendlines, and high-risk customer table.
 - [ ] **Phase 6: Final Business Strategy Report & Presentation** - Executive report with retention ROI calculations and non-technical business recommendations.
 - [ ] **Phase 7: Optional Production Extension** - MLflow model registry and FastAPI endpoint with Pydantic validation.
+
+---
+
+## Machine Learning Modeling & Cross-Validation Results
+
+The modeling architecture (`src/train.py`, `src/evaluate.py`, `src/predict.py`) enforces strict enterprise engineering standards:
+- **No Data Leakage**: All scalers, imputers, and one-hot encoders live inside `ColumnTransformer` instances embedded directly within each model's cross-validation pipeline.
+- **Stratified Partitioning**: 80% train ($N=5,634$) and 20% held-out test ($N=1,409$). The test partition is held out and never accessed during hyperparameter tuning.
+- **Primary Optimization Metric**: **PR-AUC (`average_precision`)** across 5-fold Stratified Cross-Validation.
+- **Collinearity Mitigation**: The high correlation between `tenure` and `TotalCharges` ($r = 0.826$) is effectively controlled via L1 regularization in Logistic Regression (`C=1.0`), which penalizes collinear weights.
+
+### 5-Fold Cross-Validation Benchmark Results (Training Split N=5,634)
+| Model | Preprocessing & Imbalance Handling | Best Hyperparameters | Best CV PR-AUC |
+| :--- | :--- | :--- | :---: |
+| **Logistic Regression** | `ColumnTransformer` + `class_weight='balanced'` | `C=1.0`, `penalty='l1'`, `solver='saga'` | **0.6603** |
+| **Support Vector Machine (SVM)** | `ColumnTransformer` + `class_weight='balanced'` | `C=0.1`, `kernel='linear'`, `gamma='scale'` | **0.6576** |
+| **Decision Tree** | `ColumnTransformer` + `class_weight='balanced'` | `max_depth=10`, `min_samples_leaf=30`, `criterion='gini'` | **0.6208** |
+| **K-Nearest Neighbors (KNN)** | `ColumnTransformer` + `SMOTE(seed=42)` in Pipeline | `n_neighbors=35`, `metric='manhattan'`, `weights='uniform'` | **0.6040** |
+
+*Champion Model*: **Logistic Regression** was selected and persisted to `models/best_churn_model.joblib`.
 
 ---
 
