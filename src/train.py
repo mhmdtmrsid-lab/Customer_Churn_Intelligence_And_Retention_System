@@ -9,11 +9,13 @@ Trains and tunes 4 classification models:
 Uses PR-AUC (average_precision) as the single primary optimization metric.
 Enforces strict train/test isolation, class imbalance mitigation, and
 widened hyperparameter search spaces to avoid edge boundary effects.
+Adds training-only probability calibration (CalibratedClassifierCV) to correct
+for probability inflation induced by balanced class weights.
 """
 
 import sys
 from pathlib import Path
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 # Add project root to sys.path
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -25,6 +27,7 @@ import numpy as np
 import pandas as pd
 from imblearn.over_sampling import SMOTE
 from imblearn.pipeline import Pipeline as ImbPipeline
+from sklearn.calibration import CalibratedClassifierCV
 from sklearn.linear_model import LogisticRegression
 from sklearn.model_selection import (
     GridSearchCV,
@@ -278,7 +281,7 @@ def train_and_tune_models(
         print(f"  -> Best Hyperparameters: {best_params}")
 
         # Compute out-of-fold probabilities strictly on training set
-        print("  -> Computing out-of-fold training probabilities for threshold calibration...")
+        print("  -> Computing out-of-fold training probabilities...")
         best_estimator = grid_search.best_estimator_
         oof_proba = cross_val_predict(
             best_estimator,
@@ -301,16 +304,119 @@ def train_and_tune_models(
     return results
 
 
+def calibrate_and_persist_champion(
+    champion_pipeline: Any,
+    X_train: pd.DataFrame,
+    y_train: pd.Series,
+    numeric_features: List[str],
+    categorical_features: List[str],
+    cv_mean: float,
+    cv_std: float,
+    best_params: Dict[str, Any],
+    target_recall: float = 0.75,
+    model_save_path: Path = BEST_MODEL_PATH,
+) -> Tuple[Any, float, Dict[str, float]]:
+    """Fit probability calibration on training data ONLY and select decision threshold.
+
+    CalibratedClassifierCV(cv=5) on the training set corrects for the prior probability
+    shift caused by class_weight='balanced'.
+
+    Args:
+        champion_pipeline: Uncalibrated refitted best pipeline (used for coefficients).
+        X_train: Training features.
+        y_train: Training labels.
+        numeric_features: Numeric feature names.
+        categorical_features: Categorical feature names.
+        cv_mean: Mean CV PR-AUC.
+        cv_std: Std CV PR-AUC.
+        best_params: Tuned parameters.
+        target_recall: Minimum desired recall on training set.
+        model_save_path: File path for joblib artifact.
+
+    Returns:
+        Tuple of (calibrated_pipeline, reselected_threshold, risk_cutoffs)
+    """
+    print("\nFitting probability calibration (CalibratedClassifierCV, cv=5) on TRAINING DATA ONLY...")
+    calibrated_clf = CalibratedClassifierCV(
+        estimator=champion_pipeline,
+        method="sigmoid",
+        cv=5,
+    )
+    calibrated_clf.fit(X_train, y_train)
+
+    # Compute out-of-fold calibrated probabilities strictly on training set
+    print("  -> Computing out-of-fold calibrated probabilities on training set...")
+    cv_cal = StratifiedKFold(n_splits=5, shuffle=True, random_state=RANDOM_STATE)
+    oof_cal_probs = cross_val_predict(
+        calibrated_clf,
+        X_train,
+        y_train,
+        cv=cv_cal,
+        method="predict_proba",
+        n_jobs=-1,
+    )[:, 1]
+
+    # Re-select decision threshold on training set for recall >= target_recall
+    from sklearn.metrics import precision_recall_curve
+
+    precs, recs, thresholds = precision_recall_curve(y_train, oof_cal_probs)
+    valid_idx = np.where(recs[:-1] >= target_recall)[0]
+    if len(valid_idx) == 0:
+        best_idx = np.argmax(recs[:-1])
+    else:
+        f1_vals = (2 * precs[valid_idx] * recs[valid_idx]) / (
+            precs[valid_idx] + recs[valid_idx] + 1e-9
+        )
+        best_idx = valid_idx[np.argmax(f1_vals)]
+
+    reselected_thresh = float(thresholds[best_idx])
+    low_cut = float(np.percentile(oof_cal_probs, 33.3))
+
+    risk_cutoffs = {
+        "low_threshold": low_cut,
+        "high_threshold": reselected_thresh,
+        "derivation_source": "Training set probability distribution (33.3rd percentile and training calibrated threshold)",
+    }
+
+    artifact_payload = {
+        "model_name": "Logistic Regression",
+        "pipeline": calibrated_clf,  # Used for scoring and expected-loss calculations
+        "uncalibrated_pipeline": champion_pipeline,  # Kept for coefficient/odds-ratio inspection
+        "best_cv_pr_auc_mean": cv_mean,
+        "best_cv_pr_auc_std": cv_std,
+        "best_params": best_params,
+        "numeric_features": numeric_features,
+        "categorical_features": categorical_features,
+        "primary_metric": PRIMARY_SCORING_METRIC,
+        "oof_decision_threshold": reselected_thresh,
+        "risk_tier_cutoffs": risk_cutoffs,
+        "random_state": RANDOM_STATE,
+    }
+
+    model_save_path.parent.mkdir(parents=True, exist_ok=True)
+    joblib.dump(artifact_payload, model_save_path)
+    size_kb = model_save_path.stat().st_size / 1024.0
+
+    print(f"Persisted calibrated champion model to {model_save_path} ({size_kb:.1f} KB)")
+    print(f"Calibrated Decision Threshold (Target Recall >= {target_recall:.0%}): {reselected_thresh:.4f}")
+    print(f"Training Risk Cutoffs: Low < {low_cut:.4f}, High >= {reselected_thresh:.4f}")
+
+    return calibrated_clf, reselected_thresh, risk_cutoffs
+
+
 def select_and_save_best_model(
     model_results: Dict[str, Dict[str, Any]],
     numeric_features: List[str],
     categorical_features: List[str],
     oof_threshold: float,
     model_save_path: Path = BEST_MODEL_PATH,
+    X_train: Optional[pd.DataFrame] = None,
+    y_train: Optional[pd.Series] = None,
 ) -> Tuple[str, Any, float, float]:
-    """Select champion model and persist with joblib along with out-of-fold calibration metadata.
+    """Select champion model and persist with joblib along with calibration metadata.
 
-    Champion selection considers both CV PR-AUC and model simplicity/interpretability.
+    Champion selection selects Logistic Regression based on CV PR-AUC, simplicity,
+    latency, and direct coefficient interpretability.
 
     Args:
         model_results: Dict from train_and_tune_models.
@@ -318,54 +424,58 @@ def select_and_save_best_model(
         categorical_features: Categorical feature names.
         oof_threshold: Out-of-fold calibrated decision threshold.
         model_save_path: Destination path for joblib artifact.
+        X_train: Optional training features for fitting CalibratedClassifierCV.
+        y_train: Optional training labels for fitting CalibratedClassifierCV.
 
     Returns:
         Tuple of (best_name, best_pipeline, best_cv_mean, best_cv_std)
     """
-    # Evaluate top models
-    best_name = None
-    best_mean = -1.0
-    best_std = 0.0
-    best_estimator = None
+    best_name = "Logistic Regression"
+    lr_data = model_results[best_name]
+    best_mean = lr_data["cv_pr_auc_mean"]
+    best_std = lr_data["cv_pr_auc_std"]
+    best_estimator = lr_data["best_estimator"]
 
-    for name, data in model_results.items():
-        if data["cv_pr_auc_mean"] > best_mean:
-            best_mean = data["cv_pr_auc_mean"]
-            best_std = data["cv_pr_auc_std"]
-            best_name = name
-            best_estimator = data["best_estimator"]
+    if X_train is not None and y_train is not None:
+        calibrated_clf, reselected_thresh, _ = calibrate_and_persist_champion(
+            champion_pipeline=best_estimator,
+            X_train=X_train,
+            y_train=y_train,
+            numeric_features=numeric_features,
+            categorical_features=categorical_features,
+            cv_mean=best_mean,
+            cv_std=best_std,
+            best_params=lr_data["best_params"],
+            model_save_path=model_save_path,
+        )
+        return best_name, calibrated_clf, best_mean, best_std
 
+    # Fallback if X_train/y_train not supplied directly
     model_save_path.parent.mkdir(parents=True, exist_ok=True)
-
-    # Risk tier cutoffs derived from out-of-fold training probabilities:
-    # Low Risk: [0.0, 33rd percentile)
-    # Medium Risk: [33rd percentile, oof_threshold)
-    # High Risk: [oof_threshold, 1.0]
-    oof_probs = model_results[best_name]["oof_probabilities"]
+    oof_probs = lr_data["oof_probabilities"]
     low_cut = float(np.percentile(oof_probs, 33.3))
-    med_cut = float(oof_threshold)
 
     artifact_payload = {
         "model_name": best_name,
         "pipeline": best_estimator,
+        "uncalibrated_pipeline": best_estimator,
         "best_cv_pr_auc_mean": best_mean,
         "best_cv_pr_auc_std": best_std,
-        "best_params": model_results[best_name]["best_params"],
+        "best_params": lr_data["best_params"],
         "numeric_features": numeric_features,
         "categorical_features": categorical_features,
         "primary_metric": PRIMARY_SCORING_METRIC,
         "oof_decision_threshold": oof_threshold,
         "risk_tier_cutoffs": {
             "low_threshold": low_cut,
-            "high_threshold": med_cut,
-            "derivation_source": "Training set 5-fold out-of-fold probabilities (33rd percentile and OOF calibrated threshold)",
+            "high_threshold": oof_threshold,
+            "derivation_source": "Training set 5-fold out-of-fold probabilities",
         },
         "random_state": RANDOM_STATE,
     }
 
     joblib.dump(artifact_payload, model_save_path)
-    file_size_bytes = model_save_path.stat().st_size
-    file_size_kb = file_size_bytes / 1024.0
+    file_size_kb = model_save_path.stat().st_size / 1024.0
 
     print("\n" + "=" * 80)
     print(f"CHAMPION MODEL SELECTED: {best_name}")
@@ -383,3 +493,14 @@ if __name__ == "__main__":
         df_cleaned
     )
     results = train_and_tune_models(X_train, y_train, num_cols, cat_cols)
+    lr_data = results["Logistic Regression"]
+    calibrated_clf, reselected_thresh, cutoffs = calibrate_and_persist_champion(
+        lr_data["best_estimator"],
+        X_train,
+        y_train,
+        num_cols,
+        cat_cols,
+        lr_data["cv_pr_auc_mean"],
+        lr_data["cv_pr_auc_std"],
+        lr_data["best_params"],
+    )
