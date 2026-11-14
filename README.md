@@ -106,7 +106,7 @@ churn-intelligence/
 - [x] **Phase 1: Relational Data Engineering & SQL Analytics** - Normalized SQLite database (`customers`, `subscriptions`, `transactions`), schema design, reproducible ingestion loader, data dictionary, and 8 diagnostic SQL scripts with business interpretations.
 - [x] **Phase 2: Data Cleaning & Exploratory Data Analysis** - Modular cleaning pipeline in `src/preprocessing.py`, 5 documented data decisions (imputing 11 TotalCharges blanks to 0.0 for tenure=0, category standardization), executed Jupyter EDA notebook, and 9 publication-quality figures in `reports/figures/`.
 - [x] **Phase 3: Classification Modeling & Hyperparameter Optimization** - Leak-free `ColumnTransformer` inside scikit-learn/imblearn pipelines, 4 tuned models (Logistic Regression, KNN with SMOTE, Decision Tree, SVM) optimizing for PR-AUC via 5-fold Stratified CV, held-out test evaluation, and model persistence to `models/best_churn_model.joblib`.
-- [ ] **Phase 4: Comprehensive Model Evaluation & Benchmarking** - ROC/PR curves, confusion matrices, `model_comparison.csv`, and feature importance analysis.
+- [x] **Phase 4: Comprehensive Model Evaluation & Benchmarking** - Written model justification and odds-ratio interpretation ([reports/model_justification_and_interpretation.md](reports/model_justification_and_interpretation.md)), probability calibration audit (Brier score: 0.1685), and 2,000-resample non-parametric bootstrap 95% confidence intervals for Test PR-AUC and ROC-AUC.
 - [ ] **Phase 5: Interactive Executive Dashboard** - Production Plotly/Dash app with KPIs, churn breakdown, historical trendlines, and high-risk customer table.
 - [ ] **Phase 6: Final Business Strategy Report & Presentation** - Executive report with retention ROI calculations and non-technical business recommendations.
 - [ ] **Phase 7: Optional Production Extension** - MLflow model registry and FastAPI endpoint with Pydantic validation.
@@ -154,6 +154,13 @@ The modeling architecture (`src/train.py`, `src/evaluate.py`, `src/predict.py`) 
   3. `InternetService_No`: $\beta = -1.0344$ ($\text{OR} = 0.36$)
   4. `Contract_One year`: $\beta = -0.7216$ ($\text{OR} = 0.49$)
   5. `OnlineSecurity_Yes`: $\beta = -0.3737$ ($\text{OR} = 0.69$)
+
+### Statistical Calibration & Bootstrap 95% Confidence Intervals
+Detailed reporting is available in [reports/model_justification_and_interpretation.md](reports/model_justification_and_interpretation.md):
+- **Probability Calibration**: Brier score loss of **0.1685**, tracking the theoretical $45^\circ$ calibration line across predicted probabilities (`reports/figures/calibration_curve.png`).
+- **2,000-Iteration Bootstrap 95% CIs** (`reports/figures/bootstrap_confidence_intervals.png`):
+  - **Test PR-AUC**: **0.6349** (95% CI: **[0.5846, 0.6893]**) — over $2.4\times$ lift above the $26.5\%$ no-skill baseline.
+  - **Test ROC-AUC**: **0.8420** (95% CI: **[0.8215, 0.8640]**) — confirming consistent discrimination power.
 
 ---
 
