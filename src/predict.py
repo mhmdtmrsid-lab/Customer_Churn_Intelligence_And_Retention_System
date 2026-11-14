@@ -1,18 +1,18 @@
 """Inference module for individual and batch customer churn prediction.
 
-Loads the serialized best model pipeline from models/best_churn_model.joblib,
-computes churn risk probabilities, assigns risk tiers, and outputs structured predictions.
+Loads the serialized calibrated model pipeline from models/best_churn_model.joblib,
+computes calibrated churn risk probabilities, assigns risk tiers, and outputs structured predictions.
 
 Risk Tier Derivation Methodology:
 ---------------------------------
-Risk tiers are calibrated STRICTLY from the training set's 5-fold out-of-fold
-probability distribution (to prevent any data leakage from the test set):
-1. 'Low Risk': P(Churn) < Low Cutoff (33.3rd percentile of training predictions ~ 0.23).
+Risk tiers are calibrated STRICTLY from the training set's probability distribution
+(to prevent any data leakage from the test set):
+1. 'Low Risk': P(Churn) < Low Cutoff (33.3rd percentile of training predictions ~ 0.10).
    Customers with minimal friction, mature tenure, and multi-year contracts.
-2. 'Medium Risk': Low Cutoff <= P(Churn) < Decision Threshold.
-   Customers in transition with emerging risk indicators (e.g. 1-2 year tenure, single service).
-3. 'High Risk': P(Churn) >= Calibrated Decision Threshold (OOF Recall >= 75% threshold ~ 0.52).
-   Immediate churn candidates (Month-to-month, Fiber Optic, Electronic Check, no support add-ons).
+2. 'Medium Risk': Low Cutoff <= P(Churn) < Calibrated Decision Threshold.
+   Customers in transition with emerging risk indicators.
+3. 'High Risk': P(Churn) >= Calibrated Decision Threshold (Training Recall >= 75% threshold ~ 0.31).
+   Immediate churn candidates flagged for intervention.
 """
 
 import sys
@@ -32,8 +32,8 @@ from src.config import BEST_MODEL_PATH
 from src.preprocessing import clean_telco_data, load_and_clean_data
 
 # Default training-derived cutoffs (fallback if artifact lacks explicit metadata)
-DEFAULT_LOW_RISK_THRESHOLD = 0.23
-DEFAULT_HIGH_RISK_THRESHOLD = 0.52
+DEFAULT_LOW_RISK_THRESHOLD = 0.10
+DEFAULT_HIGH_RISK_THRESHOLD = 0.31
 
 
 def load_best_model(model_path: Path = BEST_MODEL_PATH) -> Dict[str, Any]:
@@ -59,7 +59,7 @@ def assign_risk_tier(
 ) -> str:
     """Categorize churn probability into operational risk tiers.
 
-    Cutoffs are derived strictly from training data out-of-fold probability distribution.
+    Cutoffs are derived strictly from training data probability distribution.
 
     Args:
         probability: Float between 0.0 and 1.0.
@@ -82,12 +82,12 @@ def predict_churn_batch(
     model_payload: Optional[Dict[str, Any]] = None,
     decision_threshold: Optional[float] = None,
 ) -> pd.DataFrame:
-    """Generate churn probabilities and risk tiers for a batch of customers.
+    """Generate calibrated churn probabilities and risk tiers for a batch of customers.
 
     Args:
         df: Input DataFrame containing raw or preprocessed customer features.
         model_payload: Loaded model dictionary. If None, loads from BEST_MODEL_PATH.
-        decision_threshold: Classification threshold. If None, uses OOF calibrated threshold.
+        decision_threshold: Classification threshold. If None, uses training-calibrated threshold.
 
     Returns:
         pd.DataFrame: Original data appended with predicted probabilities,
@@ -127,10 +127,13 @@ def predict_churn_batch(
 
     X_features = df_clean[feature_cols]
 
-    # Predict probabilities
+    # Predict probabilities using calibrated pipeline
     probabilities = pipeline.predict_proba(X_features)[:, 1]
     predictions = (probabilities >= active_threshold).astype(int)
-    risk_tiers = [assign_risk_tier(p, low_cutoff=low_cut, high_cutoff=active_threshold) for p in probabilities]
+    risk_tiers = [
+        assign_risk_tier(p, low_cutoff=low_cut, high_cutoff=active_threshold)
+        for p in probabilities
+    ]
 
     result_df = df_clean.copy()
     if customer_ids is not None:
@@ -178,5 +181,12 @@ if __name__ == "__main__":
     df_sample = load_and_clean_data(save_to_processed=False).head(5)
     scored = predict_churn_batch(df_sample)
     print("Batch Prediction Sample:")
-    display_cols = ["customerID", "Contract", "tenure", "MonthlyCharges", "churn_probability", "risk_tier"]
+    display_cols = [
+        "customerID",
+        "Contract",
+        "tenure",
+        "MonthlyCharges",
+        "churn_probability",
+        "risk_tier",
+    ]
     print(scored[[c for c in display_cols if c in scored.columns]].to_string(index=False))

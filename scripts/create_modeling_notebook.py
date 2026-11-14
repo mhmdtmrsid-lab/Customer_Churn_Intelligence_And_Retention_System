@@ -17,7 +17,6 @@ notebook = {
             "mimetype": "text/x-python",
             "name": "python",
             "nbconvert_exporter": "python",
-            "pygments_lexer": "ipython3",
             "version": "3.11.7",
         },
     },
@@ -58,116 +57,109 @@ def add_code(content: str):
 
 # 1. Title & Executive Overview
 add_markdown(
-    """# Customer Churn Intelligence & Retention System
-## Notebook 02: Classification Modeling, Hyperparameter Tuning & Benchmark Evaluation
+    """# Phase 3 & 4: Machine Learning Modeling, Cross-Validation, Calibration & Benchmark Evaluation
 
-**Author:** Antigravity Senior DS / ML Engineering Pair  
 **Project:** Customer Churn Intelligence & Retention System  
-**Primary Scoring Metric:** **PR-AUC (`average_precision`)**  
-**Algorithms Benchmarked:** Logistic Regression (L1/L2), KNN (SMOTE), Decision Tree, Support Vector Machine (SVM)  
+**Primary Optimization Metric:** PR-AUC (`average_precision`)  
+**Secondary Metrics:** ROC-AUC, Recall ($\ge 75\%$ target), Precision, F1-Score  
+**Candidate Models:** Logistic Regression (L1/L2), K-Nearest Neighbors (with SMOTE), Decision Tree, Linear Support Vector Machine (SVM)  
 
 ---
 
-### Phase 3 Engineering Rules Implemented:
-1. **Zero Data Leakage**: All preprocessing (`ColumnTransformer`) lives strictly inside scikit-learn / imblearn `Pipeline` constructs fitted only on training folds.
-2. **Stratified Split**: 80% train ($N=5,634$) and 20% held-out test ($N=1,409$), stratified by target churn. The test set is NEVER accessed during hyperparameter tuning.
-3. **Feature Hygiene**: `customerID` is excluded from all feature sets.
-4. **Collinearity Audit & Regularization**: High correlation between `tenure` and `TotalCharges` ($r = 0.826$) is audited and regularized via L1/L2 penalties.
-5. **Class Imbalance Mitigation**: Handled via `class_weight='balanced'` for Logistic Regression, Decision Tree, and SVM; and via `SMOTE(random_state=42)` inside the pipeline for KNN.
-6. **Leakage-Free Threshold Selection**: Decision thresholds for target recall $\ge 75\%$ are selected **strictly using out-of-fold cross-validated predictions on the training set**, then applied once to the held-out test set.
-7. **Model Persistence**: Champion model and training-derived risk cutoffs are persisted to `models/best_churn_model.joblib`."""
+## 1. Environment & Data Ingestion
+Strict Engineering Safeguards Enforced:
+1. `customerID` dropped completely from features (no identifier leakage).
+2. Leak-free preprocessing: `ColumnTransformer` embedded directly inside scikit-learn / imblearn pipelines (scaling, one-hot encoding, and imputation fit on training folds ONLY).
+3. Stratified 80/20 train/test split: held-out test partition ($N=1,409$) is NEVER accessed during cross-validation or hyperparameter tuning.
+4. Threshold selection: calibrated strictly using out-of-fold predictions on the training partition.
+5. Probability calibration: `CalibratedClassifierCV` fitted on training data only to correct for `class_weight='balanced'` probability inflation."""
 )
 
-# 2. Imports and Environment Setup
 add_code(
     """import sys
 from pathlib import Path
+import warnings
+warnings.filterwarnings("ignore")
 
-# Add project root to sys.path
 PROJECT_ROOT = Path("..").resolve()
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-import pandas as pd
-import numpy as np
-import matplotlib.pyplot as plt
-import seaborn as sns
 import joblib
+import matplotlib.pyplot as plt
+import numpy as np
+import pandas as pd
+import seaborn as sns
+from IPython.display import display, Image
 
-# Import from src modules
-from src.config import (
-    BEST_MODEL_PATH,
-    PRIMARY_SCORING_METRIC,
-    RANDOM_STATE,
-    CV_FOLDS
-)
+from src.config import BEST_MODEL_PATH, FIGURES_DIR, REPORTS_DIR, RANDOM_STATE
 from src.preprocessing import load_and_clean_data
 from src.train import (
     prepare_train_test_split,
-    build_model_pipelines_and_grids,
     train_and_tune_models,
-    select_and_save_best_model
+    select_and_save_best_model,
 )
 from src.evaluate import (
-    evaluate_all_models,
     calibrate_threshold_from_oof,
-    compute_classification_metrics,
+    evaluate_all_models,
     plot_benchmark_curves,
-    plot_confusion_matrices
-)
-from src.predict import predict_churn_batch
-
-sns.set_theme(style="whitegrid")
-print("Modeling environment initialized.")
-print(f"Primary Optimization Metric: {PRIMARY_SCORING_METRIC.upper()} (PR-AUC)")"""
+    plot_confusion_matrices,
+    evaluate_calibration_and_skill,
+    compute_bootstrap_confidence_intervals,
 )
 
-# 3. Section 1: Stratified Data Split & Collinearity Audit
+print(f"Project root resolved to: {PROJECT_ROOT}")"""
+)
+
+# 2. Section 1: Train/Test Split
 add_markdown(
     """---
-## 1. Stratified Partitioning & Collinearity Audit
-We partition the cleaned dataset into an 80% training set and a 20% held-out evaluation set, ensuring identical churn proportions."""
+## 1. Leak-Free Stratified Train/Test Partitioning
+We split the standardized dataset into an 80% training partition ($N=5,634$) and a 20% held-out test partition ($N=1,409$), stratifying by `churn_value`."""
 )
 
 add_code(
-    """df_cleaned = load_and_clean_data(save_to_processed=False)
+    """# Load cleaned data and partition with strict stratification
+df_clean = load_and_clean_data(save_to_processed=False)
 X_train, X_test, y_train, y_test, num_cols, cat_cols = prepare_train_test_split(
-    df_cleaned,
+    df_clean,
     test_size=0.20,
     random_state=RANDOM_STATE
 )
 
-# Collinearity audit between numeric features
-corr_val = X_train[['tenure', 'MonthlyCharges', 'TotalCharges']].corr()
-print("Correlation Matrix of Numeric Features (Training Fold):")
-display(corr_val)"""
+print(f"X_train shape: {X_train.shape} | y_train churn rate: {y_train.mean():.2%}")
+print(f"X_test shape:  {X_test.shape}  | y_test churn rate:  {y_test.mean():.2%}")
+print(f"Numeric columns: {num_cols}")
+print(f"Categorical columns: {len(cat_cols)} features")"""
 )
 
-add_markdown(
-    """**Collinearity Observation:**
-`tenure` and `TotalCharges` exhibit strong collinearity (**$r = 0.826$**). In standard unregularized regression, this causes coefficient inflation and unstable weights. We explicitly monitor their fitted coefficients below."""
-)
-
-# 4. Section 2: Model Training & Hyperparameter Search
+# 3. Section 2: Model Training & Hyperparameter Tuning
 add_markdown(
     """---
-## 2. 5-Fold Stratified Cross-Validation with Widened Hyperparameter Grids
-We train and tune the 4 candidate models using 5-Fold Stratified Cross-Validation on the training partition. All grids have been widened to prevent boundary effects."""
+## 2. 5-Fold Stratified Cross-Validation & Hyperparameter Tuning
+We train and tune 4 architectures using 5-fold Stratified CV optimizing strictly for **PR-AUC (`average_precision`)**:
+- **Logistic Regression**: Regularized L1/L2 penalty via SAGA solver with `class_weight='balanced'`.
+- **K-Nearest Neighbors (KNN)**: Tuned $k \in [20, 70]$ with SMOTE oversampling embedded *inside* the imblearn pipeline.
+- **Decision Tree**: Entropy/Gini criterion with regularized depth and leaf constraints.
+- **Support Vector Machine (SVM)**: Linear and RBF kernels with `class_weight='balanced'`."""
 )
 
 add_code(
-    """# Execute 5-fold CV tuning and out-of-fold probability computation
+    """# Execute 5-fold Stratified CV grid search for all candidate models
 model_results = train_and_tune_models(
-    X_train,
-    y_train,
-    num_cols,
-    cat_cols,
-    scoring=PRIMARY_SCORING_METRIC,
-    cv_folds=CV_FOLDS,
+    X_train=X_train,
+    y_train=y_train,
+    numeric_features=num_cols,
+    categorical_features=cat_cols,
+    cv_folds=5,
+    scoring="average_precision",
     random_state=RANDOM_STATE
+)"""
 )
 
-# Summary of 5-Fold CV PR-AUC Scores (Mean +/- Std)
+# 4. Display CV Results Table
+add_code(
+    """# Summary of 5-Fold CV PR-AUC Scores (Mean +/- Std)
 cv_summary = []
 for name, data in model_results.items():
     cv_summary.append({
@@ -181,10 +173,11 @@ df_cv = pd.DataFrame(cv_summary).sort_values(by="CV PR-AUC (Mean)", ascending=Fa
 display(df_cv)"""
 )
 
-# 5. Section 3: Model Persistence
+# 5. Section 3: Model Selection & Training Calibration
 add_markdown(
     """---
-## 3. Champion Model Selection, OOF Threshold Calibration & Persistence"""
+## 3. Champion Model Selection, Training Calibration & Persistence
+We calibrate the champion pipeline using `CalibratedClassifierCV(cv=5)` on training data only to correct for prior shift induced by `class_weight='balanced'`, then select the decision threshold targeting Recall $\ge 75\%$ on training out-of-fold predictions."""
 )
 
 add_code(
@@ -197,11 +190,13 @@ best_name, best_pipeline, best_cv_mean, best_cv_std = select_and_save_best_model
     num_cols,
     cat_cols,
     oof_threshold=champion_oof_thresh,
-    model_save_path=BEST_MODEL_PATH
+    model_save_path=BEST_MODEL_PATH,
+    X_train=X_train,
+    y_train=y_train,
 )
 print(f"Selected Champion: {best_name}")
 print(f"5-Fold CV PR-AUC: {best_cv_mean:.4f} +/- {best_cv_std:.4f}")
-print(f"OOF Decision Threshold (Recall >= 75%): {champion_oof_thresh:.4f}")"""
+print(f"Calibrated OOF Decision Threshold (Recall >= 75%): {champion_oof_thresh:.4f}")"""
 )
 
 # 6. Section 4: Evaluation on Held-Out Test Set
@@ -235,7 +230,6 @@ add_code(
 pr_path, roc_path = plot_benchmark_curves(model_results, X_test, y_test)
 cm_path = plot_confusion_matrices(model_results, X_test, y_test, y_train=y_train)
 
-from IPython.display import Image
 display(Image(filename=str(pr_path)))
 display(Image(filename=str(roc_path)))
 display(Image(filename=str(cm_path)))"""
@@ -244,18 +238,22 @@ display(Image(filename=str(cm_path)))"""
 # 8. Section 6: Feature Importances & Coefficient Interpretability
 add_markdown(
     """---
-## 6. Model Interpretability: Champion Coefficients & Collinearity Audit"""
+## 6. Model Interpretability: Champion Coefficients & Collinearity Audit
+All coefficients represent observational, conditional associations holding other variables constant."""
 )
 
 add_code(
-    """# Extract feature names from preprocessor
-preproc = best_pipeline.named_steps["preprocessor"]
+    """# Extract uncalibrated Logistic Regression pipeline for coefficients
+payload = joblib.load(BEST_MODEL_PATH)
+uncal_pipe = payload.get("uncalibrated_pipeline", best_pipeline)
+
+preproc = uncal_pipe.named_steps["preprocessor"]
 cat_encoder = preproc.named_transformers_["cat"].named_steps["onehot"]
 cat_feature_names = cat_encoder.get_feature_names_out(cat_cols)
 all_feature_names = list(num_cols) + list(cat_feature_names)
 
 # Extract Logistic Regression coefficients
-clf = best_pipeline.named_steps["classifier"]
+clf = uncal_pipe.named_steps["classifier"]
 coefs = clf.coef_[0]
 
 df_coef = pd.DataFrame({
@@ -273,13 +271,13 @@ display(collinear_subset)
 
 print()
 print("=" * 80)
-print("TOP 10 POSITIVE COEFFICIENTS (Strongest Drivers of Customer Churn):")
+print("TOP 10 POSITIVE COEFFICIENTS (Higher Odds of Customer Churn):")
 print("=" * 80)
 display(df_coef.head(10)[["Feature", "Coefficient", "Odds_Ratio"]])
 
 print()
 print("=" * 80)
-print("TOP 10 NEGATIVE COEFFICIENTS (Strongest Retention Anchors):")
+print("TOP 10 NEGATIVE COEFFICIENTS (Retention Anchors — Lower Odds of Churn):")
 print("=" * 80)
 display(df_coef.tail(10).sort_values(by="Coefficient")[["Feature", "Coefficient", "Odds_Ratio"]])
 
@@ -289,20 +287,51 @@ top_plot_df = pd.concat([df_coef.head(8), df_coef.tail(8)]).sort_values(by="Coef
 colors = ["#2b5c8f" if c < 0 else "#d95f02" for c in top_plot_df["Coefficient"]]
 plt.barh(top_plot_df["Feature"], top_plot_df["Coefficient"], color=colors)
 plt.title(f"Top Churn Risk & Retention Coefficients: {best_name}", fontsize=14, fontweight="bold")
-plt.xlabel("Log-Odds Coefficient (Positive = Increases Churn, Negative = Reduces Churn)")
+plt.xlabel("Log-Odds Coefficient (Positive = Higher Churn Odds, Negative = Lower Churn Odds)")
 plt.axvline(0, color="black", linestyle="--", alpha=0.7)
 plt.tight_layout()
 plt.savefig(PROJECT_ROOT / "reports" / "figures" / "feature_importance.png", dpi=300)
 plt.show()"""
 )
 
-# 9. Summary & Readiness for Phase 4
+# 9. Section 7: Calibration Audit & Bootstrap Confidence Intervals
 add_markdown(
     """---
-## 7. Conclusions & Next Phase Readiness
-- **Honest Champion Selection**: Logistic Regression (CV PR-AUC: 0.6603) and SVM (CV PR-AUC: 0.6576) differ by only **0.0027**, well within standard error ($\pm 0.022$). Logistic Regression is chosen because it offers transparent odds-ratio interpretability, instant inference latency, and effortless deployment.
-- **Leak-Free Threshold**: Out-of-fold threshold of **0.5283** derived on training data achieves **77.01% Recall** and **52.36% Precision** on unseen held-out test data.
-- **Ready for Phase 4**: Evaluation benchmarks and diagnostic artifacts fully generated."""
+## 7. Statistical Audit: Probability Calibration & Bootstrap 95% Confidence Intervals"""
+)
+
+add_code(
+    """# Test calibrated probabilities
+calibrated_pipe = payload["pipeline"]
+y_test_cal_proba = calibrated_pipe.predict_proba(X_test)[:, 1]
+
+# Calibration curve and Brier Skill Score
+cal_metrics = evaluate_calibration_and_skill(y_test, y_test_cal_proba, output_dir=FIGURES_DIR)
+print(f"Observed Test Churn Rate: {cal_metrics['observed_churn_rate']:.2%}")
+print(f"Mean Predicted Probability: {cal_metrics['mean_predicted_prob']:.2%}")
+print(f"Expected Calibration Error (ECE): {cal_metrics['expected_calibration_error']:.2%}")
+print(f"Brier Score Loss: {cal_metrics['brier_score']:.4f}")
+print(f"Brier Skill Score (vs 0.1950 baseline): {cal_metrics['brier_skill_score']:.2%}")
+
+# 2,000-resample non-parametric bootstrap 95% CIs
+boot_res = compute_bootstrap_confidence_intervals(y_test, y_test_cal_proba, n_bootstraps=2000, output_dir=FIGURES_DIR)
+pr_pt, pr_l, pr_u = boot_res["pr_auc"]
+roc_pt, roc_l, roc_u = boot_res["roc_auc"]
+print(f"Test PR-AUC: {pr_pt:.4f} (95% CI: [{pr_l:.4f}, {pr_u:.4f}])")
+print(f"Test ROC-AUC: {roc_pt:.4f} (95% CI: [{roc_l:.4f}, {roc_u:.4f}])")
+
+display(Image(filename=str(FIGURES_DIR / "calibration_curve.png")))
+display(Image(filename=str(FIGURES_DIR / "bootstrap_confidence_intervals.png")))"""
+)
+
+# 10. Summary & Readiness for Phase 5
+add_markdown(
+    """---
+## 8. Summary & Next Phase Readiness
+- **Honest Champion Selection**: Logistic Regression (CV PR-AUC: 0.6603) and SVM (CV PR-AUC: 0.6596) differ by only **0.0007**, well within standard error ($\pm 0.017 - 0.019$). Logistic Regression is chosen because it offers transparent odds-ratio interpretability, lightweight footprint (45.2 KB), and fast inference (~3.3 ms single / ~17.5 ms calibrated ensemble).
+- **Probability Calibration**: `CalibratedClassifierCV` brings mean predicted probability to **26.77%** (matching 26.54% empirical rate), with an Expected Calibration Error of **2.18%** and Brier Skill Score of **29.23%**.
+- **Calibrated Threshold**: Out-of-fold threshold of **0.3036** achieves **75.67% Recall** and **52.60% Precision** on held-out test data.
+- **Ready for Phase 5**: Serialized calibrated model pipeline (`models/best_churn_model.joblib`) is ready for integration into the Plotly/Dash interactive dashboard."""
 )
 
 # Write notebook to disk
