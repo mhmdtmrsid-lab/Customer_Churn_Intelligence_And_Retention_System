@@ -121,8 +121,13 @@ The cleaning pipeline is encapsulated in `src/preprocessing.py` and visualized i
 1. **TotalCharges Blank Imputation**: The raw CSV contained 11 blank strings (`' '`). Audit confirmed all 11 have `tenure = 0` and `Churn = 'No'`. These accounts are newly acquired subscribers who have not yet reached their first billing cycle. Converted `' '` to `0.0` (lifetime revenue collected = $0.00). Raw source files remain 100% untouched.
 2. **MultipleLines Standardization**: Standardized `'No phone service'` to `'No'`. A subscriber without phone service (`PhoneService = 'No'`) logically cannot have multiple lines. This eliminates redundant categorical dimensions.
 3. **Internet Service Add-on Standardization**: Collapsed `'No internet service'` to `'No'` across 6 feature columns: `OnlineSecurity`, `OnlineBackup`, `DeviceProtection`, `TechSupport`, `StreamingTV`, and `StreamingMovies`. Since `InternetService` already captures connectivity infrastructure (`'DSL'`, `'Fiber optic'`, `'No'`), this avoids generating 6 duplicate dummy variables and eliminates collinearity.
+   > **Interpretation Caveat**: Collapsing `'No internet service'` into `'No'` means that add-on coefficients (`TechSupport`, `OnlineSecurity`, etc.) must be interpreted **conditional on `InternetService`**. Customers without internet service churn at only **7.40%**, whereas internet subscribers without `TechSupport` churn at **41.6%** (and **49.37%** for Fiber optic subscribers without `TechSupport`).
 4. **SeniorCitizen Type Consistency**: Standardized integer `0/1` to categorical `'No'/'Yes'`.
 5. **Target Encoding**: Formatted `churn_value` (`1` = Churned, `0` = Retained) for machine learning, while retaining categorical `'Churn'` (`'Yes'`/`'No'`) for visual reporting.
+
+### Evaluation & Scoring Metric Framework
+- **Primary Metric**: **PR-AUC (`average_precision`)** is the single optimization and model selection metric for cross-validation and hyperparameter tuning. Due to the 2.77:1 class imbalance, Precision-Recall AUC focuses directly on the minority churn class without being inflated by true negatives.
+- **Secondary Metrics**: ROC-AUC, Recall, Precision, and F1-Score are reported across all benchmark models. The production classification threshold is determined post-training based on required business recall.
 
 ### Published EDA Figures (`reports/figures/`)
 - `01_churn_distribution.png`: Target volume (5,174 retained vs. 1,869 churned) and class ratio (26.54% churn).
