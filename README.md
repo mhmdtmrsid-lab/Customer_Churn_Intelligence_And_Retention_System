@@ -54,6 +54,8 @@ churn-intelligence/
 │   ├── 01_schema.sql                   # Relational DDL definitions
 │   ├── 02_load_data.sql                # Data ingestion scripts
 │   └── 03_churn_analysis.sql           # Analytical SQL queries & metrics
+├── scripts/
+│   └── run_sql_analysis.py             # Diagnostic SQL execution runner
 ├── notebooks/
 │   ├── 01_data_cleaning_eda.ipynb      # Cleaning audit & visual EDA
 │   └── 02_modeling.ipynb               # Model training, CV & evaluation
@@ -101,13 +103,40 @@ churn-intelligence/
 ## Implementation Roadmap
 
 - [x] **Phase 0: Setup & Architecture Baseline** - Repository initialization, environments, directory tree, business documentation.
-- [ ] **Phase 1: Relational Data Engineering & SQL Analytics** - Database modeling, schema design, synthetic data generation (~7,000 records), and SQL analytical scripts.
+- [x] **Phase 1: Relational Data Engineering & SQL Analytics** - Normalized SQLite database (`customers`, `subscriptions`, `transactions`), schema design, reproducible ingestion loader, data dictionary, and 8 diagnostic SQL scripts with business interpretations.
 - [ ] **Phase 2: Data Cleaning & Exploratory Data Analysis** - Cleaning audit pipeline, statistical distributions, correlation analysis, and saved figures.
 - [ ] **Phase 3: Classification Modeling & Hyperparameter Optimization** - Preprocessing pipelines, class imbalance mitigation, 4-model tuning, and model persistence.
 - [ ] **Phase 4: Comprehensive Model Evaluation & Benchmarking** - ROC/PR curves, confusion matrices, `model_comparison.csv`, and feature importance analysis.
 - [ ] **Phase 5: Interactive Executive Dashboard** - Production Plotly/Dash app with KPIs, churn breakdown, historical trendlines, and high-risk customer table.
 - [ ] **Phase 6: Final Business Strategy Report & Presentation** - Executive report with retention ROI calculations and non-technical business recommendations.
 - [ ] **Phase 7: Optional Production Extension** - MLflow model registry and FastAPI endpoint with Pydantic validation.
+
+---
+
+## Data Provenance & Relational Architecture
+
+The system utilizes the real-world **IBM Telco Customer Churn** dataset (`data/raw/telco_churn.csv`), containing 7,043 customer accounts and 21 attributes with a 26.54% overall churn rate.
+
+### Normalized Relational Schema
+To support relational database querying and enterprise governance, the flat source CSV is normalized into a SQLite relational database (`data/processed/churn.db`) comprising three tables:
+1. **`customers`** (Demographics): Derived from real columns `customerID`, `gender`, `SeniorCitizen`, `Partner`, `Dependents`.
+2. **`subscriptions`** (Services & Contracts): Derived from real columns `customerID`, `tenure`, `PhoneService`, `MultipleLines`, `InternetService`, `OnlineSecurity`, `OnlineBackup`, `DeviceProtection`, `TechSupport`, `StreamingTV`, `StreamingMovies`, `Contract`, `Churn`.
+3. **`transactions`** (Billing & Charges): Derived from real columns `customerID`, `PaperlessBilling`, `PaymentMethod`, `MonthlyCharges`, `TotalCharges`.
+
+> **Note on `support_tickets`**:
+> The raw Telco dataset contains zero ticket logs (`TechSupport` is an add-on subscription feature, not a support interaction log). In consultation with stakeholders and per project guidelines, no synthetic support ticket data was generated to guarantee 100% real data integrity across all analytical and modeling steps.
+
+---
+
+## SQL Customer Analytics Findings
+
+Analytical queries in `sql/03_churn_analysis.sql` surfaced critical operational patterns:
+- **Baseline Churn Rate**: **26.54%** (1,869 churners out of 7,043 customers).
+- **Contract Type Sensitivity**: Month-to-month contracts churn at **42.71%**, compared to **11.27%** for 1-year and **2.83%** for 2-year contracts.
+- **Tenure Vulnerability**: First-year subscribers (0–12 months) churn at **47.44%**, accounting for over 55% of all company churn. Mature accounts (49–72 months) churn at only **9.51%**.
+- **Payment Friction**: Customers paying via **Electronic Check with Paperless Billing** churn at **49.77%**, whereas automatic credit card and bank transfer subscribers churn at **10–20%**.
+- **Support & Product Add-ons**: Fiber optic subscribers without `TechSupport` churn at **49.37%**; subscribing to `TechSupport` cuts churn by more than half down to **22.63%**.
+- **Critical Risk Micro-Cluster**: 1,138 customers on Month-to-month contracts with Fiber Optic, no Tech Support, and paying via Electronic Check churn at **62.92%** with an average bill of **$85.91/mo** ($97.7k+ monthly recurring revenue at risk).
 
 ---
 
@@ -137,6 +166,16 @@ churn-intelligence/
    ```bash
    pip install -r requirements.txt
    ```
+
+### Quickstart & Verification
+Run the data ingestion loader and execute the full SQL analysis suite:
+```bash
+# 1. Ingest raw CSV and build relational SQLite database
+python -m src.data_loader
+
+# 2. Execute all 8 diagnostic SQL queries with formatted executive reports
+python scripts/run_sql_analysis.py
+```
 
 ---
 
