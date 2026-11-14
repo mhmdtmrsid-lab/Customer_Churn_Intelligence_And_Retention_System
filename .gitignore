@@ -1,0 +1,61 @@
+# Python bytecode and cache
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+
+# Environments
+.venv/
+venv/
+env/
+ENV/
+env.bak/
+venv.bak/
+
+# Jupyter Notebook checkpoints
+.ipynb_checkpoints/
+*/.ipynb_checkpoints/*
+
+# MLflow and experiment tracking
+mlruns/
+.mlflow/
+
+# Environment variables and secrets
+.env
+.env.*
+!.env.example
+
+# OS artifacts
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# IDE and editors
+.vscode/
+.idea/
+*.sublime-project
+*.sublime-workspace
+
+# Testing and coverage
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Build and distribution
+build/
+dist/
+*.egg-info/
+*.egg
+
+# Data files (keep directory structure via .gitkeep)
+data/raw/*.csv
+data/raw/*.db
+data/raw/*.sqlite
+data/processed/*.csv
+data/processed/*.parquet
+data/processed/*.db
+
+# Large model artifacts (if exceeding Git limits)
+models/*.pkl
+models/*.joblib
+!models/.gitkeep
