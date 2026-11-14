@@ -105,11 +105,55 @@ churn-intelligence/
 - [x] **Phase 0: Setup & Architecture Baseline** - Repository initialization, environments, directory tree, business documentation.
 - [x] **Phase 1: Relational Data Engineering & SQL Analytics** - Normalized SQLite database (`customers`, `subscriptions`, `transactions`), schema design, reproducible ingestion loader, data dictionary, and 8 diagnostic SQL scripts with business interpretations.
 - [x] **Phase 2: Data Cleaning & Exploratory Data Analysis** - Modular cleaning pipeline in `src/preprocessing.py`, 5 documented data decisions (imputing 11 TotalCharges blanks to 0.0 for tenure=0, category standardization), executed Jupyter EDA notebook, and 9 publication-quality figures in `reports/figures/`.
-- [ ] **Phase 3: Classification Modeling & Hyperparameter Optimization** - Preprocessing pipelines, class imbalance mitigation, 4-model tuning, and model persistence.
+- [x] **Phase 3: Classification Modeling & Hyperparameter Optimization** - Leak-free `ColumnTransformer` inside scikit-learn/imblearn pipelines, 4 tuned models (Logistic Regression, KNN with SMOTE, Decision Tree, SVM) optimizing for PR-AUC via 5-fold Stratified CV, held-out test evaluation, and model persistence to `models/best_churn_model.joblib`.
 - [ ] **Phase 4: Comprehensive Model Evaluation & Benchmarking** - ROC/PR curves, confusion matrices, `model_comparison.csv`, and feature importance analysis.
 - [ ] **Phase 5: Interactive Executive Dashboard** - Production Plotly/Dash app with KPIs, churn breakdown, historical trendlines, and high-risk customer table.
 - [ ] **Phase 6: Final Business Strategy Report & Presentation** - Executive report with retention ROI calculations and non-technical business recommendations.
 - [ ] **Phase 7: Optional Production Extension** - MLflow model registry and FastAPI endpoint with Pydantic validation.
+
+---
+
+## Machine Learning Modeling & Cross-Validation Results
+
+The modeling architecture (`src/train.py`, `src/evaluate.py`, `src/predict.py`) enforces strict enterprise engineering standards:
+- **No Data Leakage**: All scalers, imputers, and one-hot encoders live inside `ColumnTransformer` instances embedded directly within each model's cross-validation pipeline.
+- **Stratified Partitioning**: 80% train ($N=5,634$) and 20% held-out test ($N=1,409$), stratified by target churn. The test partition was held out and never accessed during hyperparameter tuning.
+- **Primary Optimization Metric**: **PR-AUC (`average_precision`)** across 5-fold Stratified Cross-Validation.
+- **Leakage-Free Threshold Selection**: The decision threshold was calibrated **strictly using out-of-fold predictions on the training set** (`cross_val_predict` with Stratified 5-Fold CV) targeting Recall $\ge 75\%$, then applied **once** to the held-out test set.
+- **Operational Risk Tier Derivation**: Customer risk tiers in `src/predict.py` are derived strictly from the training set's out-of-fold probability distribution (not the test set):
+  - **Low Risk**: $P(\text{Churn}) < 0.1911$ (33.3rd percentile of training predictions).
+  - **Medium Risk**: $0.1911 \le P(\text{Churn}) < 0.5614$.
+  - **High Risk**: $P(\text{Churn}) \ge 0.5614$ (calibrated OOF decision threshold).
+
+### Comprehensive Benchmark Comparison (`reports/model_comparison.csv`)
+| Model | CV PR-AUC (Mean) | CV PR-AUC (Std) | Test PR-AUC | Test ROC-AUC | Chosen Threshold (OOF Rec $\ge$ 75%) | Test Accuracy | Test Precision | Test Recall | Test F1-Score |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **Logistic Regression** | **0.6603** | 0.0192 | **0.6349** | **0.8420** | 0.5614 | **0.7551** | **0.5274** | **0.7460** | **0.6179** |
+| **Support Vector Machine (SVM)** | 0.6596 | 0.0167 | 0.6363 | 0.8374 | 0.3831 | 0.7473 | 0.5160 | 0.7781 | 0.6205 |
+| **Decision Tree** | 0.6278 | 0.0286 | 0.6255 | 0.8332 | 0.5231 | 0.7431 | 0.5107 | 0.7674 | 0.6132 |
+| **K-Nearest Neighbors (KNN)** | 0.6242 | 0.0072 | 0.6224 | 0.8314 | 0.5833 | 0.7346 | 0.5000 | 0.7647 | 0.6047 |
+
+> **Honest Champion Model Justification**:
+> Logistic Regression (0.6603 CV PR-AUC) and SVM (0.6596 CV PR-AUC) differ by only **0.0007** (less than 0.001), which is well within the cross-validation standard deviation ($\pm 0.017 - 0.019$). The statistical difference between LR and SVM is within normal sampling noise. **Logistic Regression is selected as the champion** because of its operational simplicity, near-instantaneous inference latency, transparent odds-ratio interpretability for business stakeholders, and ease of production deployment without support vector caching.
+
+### Champion L1 Regularized Coefficients Audit
+- **Collinearity Between `tenure` and `TotalCharges` ($r = 0.826$)**:
+  - `tenure`: $\beta = -1.1451$ (Odds Ratio = 0.318). Longer tenure is the single strongest structural retention anchor.
+  - `TotalCharges`: $\beta = +0.4739$ (Odds Ratio = 1.606).
+  - `MonthlyCharges`: $\beta = -0.2689$ (Odds Ratio = 0.764).
+  - *Finding*: L1 regularization did not zero out `TotalCharges`. Rather, both remain active with opposing signs: holding tenure constant, higher cumulative lifetime billing exhibits a positive association with churn ($\text{OR} = 1.61$), whereas tenure itself strongly depresses churn odds.
+- **Top 5 Positive Churn Drivers (Risk Multipliers)**:
+  1. `InternetService_Fiber optic`: $\beta = +0.9970$ ($\text{OR} = 2.71$)
+  2. `TotalCharges`: $\beta = +0.4739$ ($\text{OR} = 1.61$)
+  3. `PaymentMethod_Electronic check`: $\beta = +0.3969$ ($\text{OR} = 1.49$)
+  4. `PaperlessBilling_Yes`: $\beta = +0.3346$ ($\text{OR} = 1.40$)
+  5. `StreamingMovies_Yes`: $\beta = +0.3299$ ($\text{OR} = 1.39$)
+- **Top 5 Negative Churn Drivers (Retention Anchors)**:
+  1. `Contract_Two year`: $\beta = -1.4262$ ($\text{OR} = 0.24$)
+  2. `tenure`: $\beta = -1.1451$ ($\text{OR} = 0.32$)
+  3. `InternetService_No`: $\beta = -1.0344$ ($\text{OR} = 0.36$)
+  4. `Contract_One year`: $\beta = -0.7216$ ($\text{OR} = 0.49$)
+  5. `OnlineSecurity_Yes`: $\beta = -0.3737$ ($\text{OR} = 0.69$)
 
 ---
 

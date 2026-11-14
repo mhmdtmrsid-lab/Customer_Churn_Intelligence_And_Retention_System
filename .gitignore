@@ -60,4 +60,5 @@ data/processed/*.db
 models/*.pkl
 models/*.joblib
 !models/.gitkeep
+!models/best_churn_model.joblib
 
