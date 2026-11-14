@@ -104,12 +104,36 @@ churn-intelligence/
 
 - [x] **Phase 0: Setup & Architecture Baseline** - Repository initialization, environments, directory tree, business documentation.
 - [x] **Phase 1: Relational Data Engineering & SQL Analytics** - Normalized SQLite database (`customers`, `subscriptions`, `transactions`), schema design, reproducible ingestion loader, data dictionary, and 8 diagnostic SQL scripts with business interpretations.
-- [ ] **Phase 2: Data Cleaning & Exploratory Data Analysis** - Cleaning audit pipeline, statistical distributions, correlation analysis, and saved figures.
+- [x] **Phase 2: Data Cleaning & Exploratory Data Analysis** - Modular cleaning pipeline in `src/preprocessing.py`, 5 documented data decisions (imputing 11 TotalCharges blanks to 0.0 for tenure=0, category standardization), executed Jupyter EDA notebook, and 9 publication-quality figures in `reports/figures/`.
 - [ ] **Phase 3: Classification Modeling & Hyperparameter Optimization** - Preprocessing pipelines, class imbalance mitigation, 4-model tuning, and model persistence.
 - [ ] **Phase 4: Comprehensive Model Evaluation & Benchmarking** - ROC/PR curves, confusion matrices, `model_comparison.csv`, and feature importance analysis.
 - [ ] **Phase 5: Interactive Executive Dashboard** - Production Plotly/Dash app with KPIs, churn breakdown, historical trendlines, and high-risk customer table.
 - [ ] **Phase 6: Final Business Strategy Report & Presentation** - Executive report with retention ROI calculations and non-technical business recommendations.
 - [ ] **Phase 7: Optional Production Extension** - MLflow model registry and FastAPI endpoint with Pydantic validation.
+
+---
+
+## Data Cleaning & Exploratory Data Analysis (EDA)
+
+The cleaning pipeline is encapsulated in `src/preprocessing.py` and visualized in `notebooks/01_data_cleaning_eda.ipynb`.
+
+### Data Cleaning Decision Log
+1. **TotalCharges Blank Imputation**: The raw CSV contained 11 blank strings (`' '`). Audit confirmed all 11 have `tenure = 0` and `Churn = 'No'`. These accounts are newly acquired subscribers who have not yet reached their first billing cycle. Converted `' '` to `0.0` (lifetime revenue collected = $0.00). Raw source files remain 100% untouched.
+2. **MultipleLines Standardization**: Standardized `'No phone service'` to `'No'`. A subscriber without phone service (`PhoneService = 'No'`) logically cannot have multiple lines. This eliminates redundant categorical dimensions.
+3. **Internet Service Add-on Standardization**: Collapsed `'No internet service'` to `'No'` across 6 feature columns: `OnlineSecurity`, `OnlineBackup`, `DeviceProtection`, `TechSupport`, `StreamingTV`, and `StreamingMovies`. Since `InternetService` already captures connectivity infrastructure (`'DSL'`, `'Fiber optic'`, `'No'`), this avoids generating 6 duplicate dummy variables and eliminates collinearity.
+4. **SeniorCitizen Type Consistency**: Standardized integer `0/1` to categorical `'No'/'Yes'`.
+5. **Target Encoding**: Formatted `churn_value` (`1` = Churned, `0` = Retained) for machine learning, while retaining categorical `'Churn'` (`'Yes'`/`'No'`) for visual reporting.
+
+### Published EDA Figures (`reports/figures/`)
+- `01_churn_distribution.png`: Target volume (5,174 retained vs. 1,869 churned) and class ratio (26.54% churn).
+- `02_contract_churn_rate.png`: Contract attrition (Month-to-month: 42.71%, 1-Year: 11.27%, 2-Year: 2.83%).
+- `03_tenure_distribution_by_churn.png`: KDE density and cohort breakdown demonstrating the steep first-year cliff (0-12m: 47.44% churn).
+- `04_monthly_charges_distribution.png`: KDE and boxplot highlighting churner concentration at higher monthly fees (median $79.65 vs. $64.43).
+- `05_payment_method_churn.png`: Peak churn associated with Electronic Check + Paperless Billing (49.77%).
+- `06_internet_and_tech_support_churn.png`: Fiber optic without Tech Support (49.37% churn) vs. with Tech Support (22.63% churn).
+- `07_correlation_heatmap.png`: Pearson correlation matrix ranked against churn propensity.
+- `08_senior_and_dependents_churn.png`: Demographic vulnerability of solo senior citizens (49.20% churn) vs. anchored family accounts (13.75%).
+- `09_total_charges_vs_tenure.png`: Scatter plot confirming the 11 tenure=0 records at TotalCharges=$0.
 
 ---
 
