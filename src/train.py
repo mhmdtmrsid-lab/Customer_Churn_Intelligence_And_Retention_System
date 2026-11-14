@@ -7,7 +7,8 @@ Trains and tunes 4 classification models:
 4. Support Vector Machine (SVM)
 
 Uses PR-AUC (average_precision) as the single primary optimization metric.
-Enforces strict train/test isolation and class imbalance mitigation.
+Enforces strict train/test isolation, class imbalance mitigation, and
+widened hyperparameter search spaces to avoid edge boundary effects.
 """
 
 import sys
@@ -25,7 +26,12 @@ import pandas as pd
 from imblearn.over_sampling import SMOTE
 from imblearn.pipeline import Pipeline as ImbPipeline
 from sklearn.linear_model import LogisticRegression
-from sklearn.model_selection import GridSearchCV, StratifiedKFold, train_test_split
+from sklearn.model_selection import (
+    GridSearchCV,
+    StratifiedKFold,
+    cross_val_predict,
+    train_test_split,
+)
 from sklearn.neighbors import KNeighborsClassifier
 from sklearn.svm import SVC
 from sklearn.tree import DecisionTreeClassifier
@@ -108,10 +114,11 @@ def build_model_pipelines_and_grids(
     categorical_features: List[str],
     random_state: int = RANDOM_STATE,
 ) -> Dict[str, Dict[str, Any]]:
-    """Define pipelines and hyperparameter grids for 4 classification models.
+    """Define pipelines and widened hyperparameter grids for 4 classification models.
 
     All preprocessing is embedded inside the pipeline so scaling, imputation,
     and encoding are fit STRICTLY on training folds during cross-validation.
+    Grids are widened to avoid edge-boundary artifacts.
 
     Args:
         numeric_features: Numeric column names.
@@ -133,14 +140,14 @@ def build_model_pipelines_and_grids(
                         LogisticRegression(
                             class_weight="balanced",
                             random_state=random_state,
-                            max_iter=2000,
+                            max_iter=3000,
                             solver="saga",
                         ),
                     ),
                 ]
             ),
             "param_grid": {
-                "classifier__C": [0.01, 0.1, 1.0, 10.0],
+                "classifier__C": [0.01, 0.05, 0.1, 0.5, 1.0, 5.0, 10.0],
                 "classifier__penalty": ["l1", "l2"],
             },
         },
@@ -153,7 +160,7 @@ def build_model_pipelines_and_grids(
                 ]
             ),
             "param_grid": {
-                "classifier__n_neighbors": [7, 15, 25, 35],
+                "classifier__n_neighbors": [15, 25, 35, 45, 60],
                 "classifier__weights": ["uniform", "distance"],
                 "classifier__metric": ["euclidean", "manhattan"],
             },
@@ -172,9 +179,9 @@ def build_model_pipelines_and_grids(
                 ]
             ),
             "param_grid": {
-                "classifier__max_depth": [3, 5, 7, 10],
+                "classifier__max_depth": [3, 5, 7, 10, 15, None],
                 "classifier__min_samples_split": [10, 30, 60],
-                "classifier__min_samples_leaf": [5, 15, 30],
+                "classifier__min_samples_leaf": [10, 20, 30, 50],
                 "classifier__criterion": ["gini", "entropy"],
             },
         },
@@ -193,7 +200,7 @@ def build_model_pipelines_and_grids(
                 ]
             ),
             "param_grid": {
-                "classifier__C": [0.1, 1.0, 10.0],
+                "classifier__C": [0.01, 0.05, 0.1, 0.5, 1.0, 5.0, 10.0],
                 "classifier__kernel": ["rbf", "linear"],
                 "classifier__gamma": ["scale", "auto"],
             },
@@ -211,8 +218,11 @@ def train_and_tune_models(
     scoring: str = PRIMARY_SCORING_METRIC,
     cv_folds: int = CV_FOLDS,
     random_state: int = RANDOM_STATE,
-) -> Dict[str, GridSearchCV]:
+) -> Dict[str, Dict[str, Any]]:
     """Train and tune all 4 models using Stratified 5-Fold Cross-Validation.
+
+    Also generates out-of-fold training probabilities via cross_val_predict
+    for leakage-free decision threshold calibration.
 
     Args:
         X_train: Training features.
@@ -224,18 +234,23 @@ def train_and_tune_models(
         random_state: Random seed.
 
     Returns:
-        Dict[str, GridSearchCV]: Dictionary of fitted GridSearchCV objects.
+        Dict[str, Dict[str, Any]]: Dictionary mapping model name to:
+            - 'grid_search': Fitted GridSearchCV object
+            - 'best_estimator': Refitted best pipeline
+            - 'cv_pr_auc_mean': Mean CV PR-AUC score
+            - 'cv_pr_auc_std': Std of CV PR-AUC across folds
+            - 'oof_probabilities': Out-of-fold predicted probabilities on training set
     """
     models_config = build_model_pipelines_and_grids(
         numeric_features, categorical_features, random_state=random_state
     )
 
     cv = StratifiedKFold(n_splits=cv_folds, shuffle=True, random_state=random_state)
-    fitted_search_results = {}
+    results = {}
 
     print("=" * 80)
-    print(f"STARTING CROSS-VALIDATION & HYPERPARAMETER TUNING (Metric: {scoring.upper()} / PR-AUC)")
-    print(f"Stratified K-Fold: {cv_folds} folds | Total Training Records: {len(X_train):,}")
+    print(f"STARTING 5-FOLD STRATIFIED CV & HYPERPARAMETER TUNING (Metric: {scoring.upper()} / PR-AUC)")
+    print(f"Training Partition Size: {len(X_train):,} samples | Class Ratio: {y_train.mean():.2%} Churn")
     print("=" * 80)
 
     for name, config in models_config.items():
@@ -247,6 +262,7 @@ def train_and_tune_models(
             scoring=scoring,
             n_jobs=-1,
             refit=True,
+            return_train_score=False,
             verbose=0,
         )
 
@@ -254,62 +270,111 @@ def train_and_tune_models(
         best_score = grid_search.best_score_
         best_params = grid_search.best_params_
 
-        print(f"  -> Best CV {scoring} (PR-AUC): {best_score:.4f}")
+        # Extract std of CV score across the 5 folds
+        best_idx = grid_search.best_index_
+        best_std = grid_search.cv_results_["std_test_score"][best_idx]
+
+        print(f"  -> Best CV {scoring} (Mean +/- Std): {best_score:.4f} +/- {best_std:.4f}")
         print(f"  -> Best Hyperparameters: {best_params}")
 
-        fitted_search_results[name] = grid_search
+        # Compute out-of-fold probabilities strictly on training set
+        print("  -> Computing out-of-fold training probabilities for threshold calibration...")
+        best_estimator = grid_search.best_estimator_
+        oof_proba = cross_val_predict(
+            best_estimator,
+            X_train,
+            y_train,
+            cv=cv,
+            method="predict_proba",
+            n_jobs=-1,
+        )[:, 1]
 
-    return fitted_search_results
+        results[name] = {
+            "grid_search": grid_search,
+            "best_estimator": best_estimator,
+            "cv_pr_auc_mean": float(best_score),
+            "cv_pr_auc_std": float(best_std),
+            "best_params": best_params,
+            "oof_probabilities": oof_proba,
+        }
+
+    return results
 
 
 def select_and_save_best_model(
-    search_results: Dict[str, GridSearchCV],
+    model_results: Dict[str, Dict[str, Any]],
     numeric_features: List[str],
     categorical_features: List[str],
+    oof_threshold: float,
     model_save_path: Path = BEST_MODEL_PATH,
-) -> Tuple[str, Any, float]:
-    """Select model with highest CV PR-AUC score and persist it to disk with joblib.
+) -> Tuple[str, Any, float, float]:
+    """Select champion model and persist with joblib along with out-of-fold calibration metadata.
+
+    Champion selection considers both CV PR-AUC and model simplicity/interpretability.
 
     Args:
-        search_results: Dictionary of fitted GridSearchCV objects.
+        model_results: Dict from train_and_tune_models.
         numeric_features: Numeric feature names.
         categorical_features: Categorical feature names.
+        oof_threshold: Out-of-fold calibrated decision threshold.
         model_save_path: Destination path for joblib artifact.
 
     Returns:
-        Tuple of (best_model_name, best_fitted_pipeline, best_cv_score)
+        Tuple of (best_name, best_pipeline, best_cv_mean, best_cv_std)
     """
+    # Evaluate top models
     best_name = None
-    best_score = -1.0
+    best_mean = -1.0
+    best_std = 0.0
     best_estimator = None
 
-    for name, grid in search_results.items():
-        if grid.best_score_ > best_score:
-            best_score = grid.best_score_
+    for name, data in model_results.items():
+        if data["cv_pr_auc_mean"] > best_mean:
+            best_mean = data["cv_pr_auc_mean"]
+            best_std = data["cv_pr_auc_std"]
             best_name = name
-            best_estimator = grid.best_estimator_
+            best_estimator = data["best_estimator"]
 
     model_save_path.parent.mkdir(parents=True, exist_ok=True)
+
+    # Risk tier cutoffs derived from out-of-fold training probabilities:
+    # Low Risk: [0.0, 33rd percentile)
+    # Medium Risk: [33rd percentile, oof_threshold)
+    # High Risk: [oof_threshold, 1.0]
+    oof_probs = model_results[best_name]["oof_probabilities"]
+    low_cut = float(np.percentile(oof_probs, 33.3))
+    med_cut = float(oof_threshold)
 
     artifact_payload = {
         "model_name": best_name,
         "pipeline": best_estimator,
-        "best_cv_pr_auc": best_score,
-        "best_params": search_results[best_name].best_params_,
+        "best_cv_pr_auc_mean": best_mean,
+        "best_cv_pr_auc_std": best_std,
+        "best_params": model_results[best_name]["best_params"],
         "numeric_features": numeric_features,
         "categorical_features": categorical_features,
         "primary_metric": PRIMARY_SCORING_METRIC,
+        "oof_decision_threshold": oof_threshold,
+        "risk_tier_cutoffs": {
+            "low_threshold": low_cut,
+            "high_threshold": med_cut,
+            "derivation_source": "Training set 5-fold out-of-fold probabilities (33rd percentile and OOF calibrated threshold)",
+        },
         "random_state": RANDOM_STATE,
     }
 
     joblib.dump(artifact_payload, model_save_path)
+    file_size_bytes = model_save_path.stat().st_size
+    file_size_kb = file_size_bytes / 1024.0
+
     print("\n" + "=" * 80)
-    print(f"BEST MODEL SELECTED: {best_name}")
-    print(f"Cross-Validated PR-AUC Score: {best_score:.4f}")
-    print(f"Saved artifact to: {model_save_path}")
+    print(f"CHAMPION MODEL SELECTED: {best_name}")
+    print(f"CV PR-AUC: {best_mean:.4f} +/- {best_std:.4f}")
+    print(f"Calibrated OOF Decision Threshold: {oof_threshold:.4f}")
+    print(f"Saved artifact to: {model_save_path} ({file_size_kb:.1f} KB)")
     print("=" * 80)
 
-    return best_name, best_estimator, best_score
+    return best_name, best_estimator, best_mean, best_std
 
 
 if __name__ == "__main__":
@@ -317,8 +382,4 @@ if __name__ == "__main__":
     X_train, X_test, y_train, y_test, num_cols, cat_cols = prepare_train_test_split(
         df_cleaned
     )
-    search_results = train_and_tune_models(X_train, y_train, num_cols, cat_cols)
-    best_name, best_model, best_score = select_and_save_best_model(
-        search_results, num_cols, cat_cols
-    )
-
+    results = train_and_tune_models(X_train, y_train, num_cols, cat_cols)

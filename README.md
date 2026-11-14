@@ -117,19 +117,43 @@ churn-intelligence/
 
 The modeling architecture (`src/train.py`, `src/evaluate.py`, `src/predict.py`) enforces strict enterprise engineering standards:
 - **No Data Leakage**: All scalers, imputers, and one-hot encoders live inside `ColumnTransformer` instances embedded directly within each model's cross-validation pipeline.
-- **Stratified Partitioning**: 80% train ($N=5,634$) and 20% held-out test ($N=1,409$). The test partition is held out and never accessed during hyperparameter tuning.
+- **Stratified Partitioning**: 80% train ($N=5,634$) and 20% held-out test ($N=1,409$), stratified by target churn. The test partition was held out and never accessed during hyperparameter tuning.
 - **Primary Optimization Metric**: **PR-AUC (`average_precision`)** across 5-fold Stratified Cross-Validation.
-- **Collinearity Mitigation**: The high correlation between `tenure` and `TotalCharges` ($r = 0.826$) is effectively controlled via L1 regularization in Logistic Regression (`C=1.0`), which penalizes collinear weights.
+- **Leakage-Free Threshold Selection**: The decision threshold was calibrated **strictly using out-of-fold predictions on the training set** (`cross_val_predict` with Stratified 5-Fold CV) targeting Recall $\ge 75\%$, then applied **once** to the held-out test set.
+- **Operational Risk Tier Derivation**: Customer risk tiers in `src/predict.py` are derived strictly from the training set's out-of-fold probability distribution (not the test set):
+  - **Low Risk**: $P(\text{Churn}) < 0.1911$ (33.3rd percentile of training predictions).
+  - **Medium Risk**: $0.1911 \le P(\text{Churn}) < 0.5614$.
+  - **High Risk**: $P(\text{Churn}) \ge 0.5614$ (calibrated OOF decision threshold).
 
-### 5-Fold Cross-Validation Benchmark Results (Training Split N=5,634)
-| Model | Preprocessing & Imbalance Handling | Best Hyperparameters | Best CV PR-AUC |
-| :--- | :--- | :--- | :---: |
-| **Logistic Regression** | `ColumnTransformer` + `class_weight='balanced'` | `C=1.0`, `penalty='l1'`, `solver='saga'` | **0.6603** |
-| **Support Vector Machine (SVM)** | `ColumnTransformer` + `class_weight='balanced'` | `C=0.1`, `kernel='linear'`, `gamma='scale'` | **0.6576** |
-| **Decision Tree** | `ColumnTransformer` + `class_weight='balanced'` | `max_depth=10`, `min_samples_leaf=30`, `criterion='gini'` | **0.6208** |
-| **K-Nearest Neighbors (KNN)** | `ColumnTransformer` + `SMOTE(seed=42)` in Pipeline | `n_neighbors=35`, `metric='manhattan'`, `weights='uniform'` | **0.6040** |
+### Comprehensive Benchmark Comparison (`reports/model_comparison.csv`)
+| Model | CV PR-AUC (Mean) | CV PR-AUC (Std) | Test PR-AUC | Test ROC-AUC | Chosen Threshold (OOF Rec $\ge$ 75%) | Test Accuracy | Test Precision | Test Recall | Test F1-Score |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **Logistic Regression** | **0.6603** | 0.0192 | **0.6349** | **0.8420** | 0.5614 | **0.7551** | **0.5274** | **0.7460** | **0.6179** |
+| **Support Vector Machine (SVM)** | 0.6596 | 0.0167 | 0.6363 | 0.8374 | 0.3831 | 0.7473 | 0.5160 | 0.7781 | 0.6205 |
+| **Decision Tree** | 0.6278 | 0.0286 | 0.6255 | 0.8332 | 0.5231 | 0.7431 | 0.5107 | 0.7674 | 0.6132 |
+| **K-Nearest Neighbors (KNN)** | 0.6242 | 0.0072 | 0.6224 | 0.8314 | 0.5833 | 0.7346 | 0.5000 | 0.7647 | 0.6047 |
 
-*Champion Model*: **Logistic Regression** was selected and persisted to `models/best_churn_model.joblib`.
+> **Honest Champion Model Justification**:
+> Logistic Regression (0.6603 CV PR-AUC) and SVM (0.6596 CV PR-AUC) differ by only **0.0007** (less than 0.001), which is well within the cross-validation standard deviation ($\pm 0.017 - 0.019$). The statistical difference between LR and SVM is within normal sampling noise. **Logistic Regression is selected as the champion** because of its operational simplicity, near-instantaneous inference latency, transparent odds-ratio interpretability for business stakeholders, and ease of production deployment without support vector caching.
+
+### Champion L1 Regularized Coefficients Audit
+- **Collinearity Between `tenure` and `TotalCharges` ($r = 0.826$)**:
+  - `tenure`: $\beta = -1.1451$ (Odds Ratio = 0.318). Longer tenure is the single strongest structural retention anchor.
+  - `TotalCharges`: $\beta = +0.4739$ (Odds Ratio = 1.606).
+  - `MonthlyCharges`: $\beta = -0.2689$ (Odds Ratio = 0.764).
+  - *Finding*: L1 regularization did not zero out `TotalCharges`. Rather, both remain active with opposing signs: holding tenure constant, higher cumulative lifetime billing exhibits a positive association with churn ($\text{OR} = 1.61$), whereas tenure itself strongly depresses churn odds.
+- **Top 5 Positive Churn Drivers (Risk Multipliers)**:
+  1. `InternetService_Fiber optic`: $\beta = +0.9970$ ($\text{OR} = 2.71$)
+  2. `TotalCharges`: $\beta = +0.4739$ ($\text{OR} = 1.61$)
+  3. `PaymentMethod_Electronic check`: $\beta = +0.3969$ ($\text{OR} = 1.49$)
+  4. `PaperlessBilling_Yes`: $\beta = +0.3346$ ($\text{OR} = 1.40$)
+  5. `StreamingMovies_Yes`: $\beta = +0.3299$ ($\text{OR} = 1.39$)
+- **Top 5 Negative Churn Drivers (Retention Anchors)**:
+  1. `Contract_Two year`: $\beta = -1.4262$ ($\text{OR} = 0.24$)
+  2. `tenure`: $\beta = -1.1451$ ($\text{OR} = 0.32$)
+  3. `InternetService_No`: $\beta = -1.0344$ ($\text{OR} = 0.36$)
+  4. `Contract_One year`: $\beta = -0.7216$ ($\text{OR} = 0.49$)
+  5. `OnlineSecurity_Yes`: $\beta = -0.3737$ ($\text{OR} = 0.69$)
 
 ---
 

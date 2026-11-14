@@ -7,8 +7,8 @@ Computes comprehensive classification metrics:
 - Precision
 - Recall
 - F1-Score
-- Confusion Matrices & ROC / Precision-Recall Curves
-- Dynamic Decision Threshold Optimization for Target Recall
+- Out-of-Fold Decision Threshold Calibration (Target Recall >= 75% on Training Set Only)
+- Single Evaluation on Held-Out Test Set
 - Model Comparison Export to reports/model_comparison.csv
 """
 
@@ -75,31 +75,35 @@ def compute_classification_metrics(
     }
 
 
-def find_optimal_threshold_for_recall(
-    y_true: pd.Series,
-    y_pred_proba: np.ndarray,
+def calibrate_threshold_from_oof(
+    y_train: pd.Series,
+    oof_probabilities: np.ndarray,
     target_recall: float = 0.75,
-) -> Tuple[float, Dict[str, float]]:
-    """Determine decision threshold that achieves target recall while maximizing precision/F1.
+) -> float:
+    """Calibrate decision threshold using OUT-OF-FOLD training predictions ONLY.
+
+    Guarantees zero test data leakage by finding threshold on training data,
+    which is subsequently applied once to the unseen test set.
 
     Args:
-        y_true: True binary target series.
-        y_pred_proba: Predicted probabilities for Churn=1.
-        target_recall: Desired recall level (e.g., 0.75 or 0.80).
+        y_train: Training partition labels.
+        oof_probabilities: Cross-validated out-of-fold predicted probabilities on training set.
+        target_recall: Desired recall level for at-risk churners.
 
     Returns:
-        Tuple of (optimal_threshold, metrics_at_optimal_threshold)
+        float: Calibrated optimal decision threshold.
     """
-    precisions, recalls, thresholds = precision_recall_curve(y_true, y_pred_proba)
+    precisions, recalls, thresholds = precision_recall_curve(
+        y_train, oof_probabilities
+    )
 
-    # Filter thresholds where recall meets or exceeds target_recall
+    # Filter candidate thresholds meeting target recall on training out-of-fold
     valid_indices = np.where(recalls[:-1] >= target_recall)[0]
 
     if len(valid_indices) == 0:
-        # Fallback to threshold that gives maximum recall
         best_idx = np.argmax(recalls[:-1])
     else:
-        # Choose threshold that maximizes F1 among those meeting target recall
+        # Select threshold maximizing F1 among candidates satisfying recall constraint
         f1_scores = (
             2
             * (precisions[valid_indices] * recalls[valid_indices])
@@ -108,67 +112,82 @@ def find_optimal_threshold_for_recall(
         best_sub_idx = np.argmax(f1_scores)
         best_idx = valid_indices[best_sub_idx]
 
-    optimal_thresh = float(thresholds[best_idx])
-    metrics = compute_classification_metrics(y_true, y_pred_proba, threshold=optimal_thresh)
-
-    return optimal_thresh, metrics
+    optimal_threshold = float(thresholds[best_idx])
+    return optimal_threshold
 
 
 def evaluate_all_models(
-    models_dict: Dict[str, Any],
+    model_results: Dict[str, Dict[str, Any]],
     X_test: pd.DataFrame,
     y_test: pd.Series,
+    y_train: pd.Series,
+    target_recall: float = 0.75,
     save_comparison_csv: bool = True,
     csv_path: Path = MODEL_COMPARISON_CSV_PATH,
 ) -> pd.DataFrame:
-    """Evaluate multiple fitted pipelines on held-out test data.
+    """Evaluate all 4 models on held-out test data using out-of-fold calibrated thresholds.
 
-    Ranks models strictly by PR-AUC (average_precision).
+    Columns include:
+    - Model
+    - CV PR-AUC (Mean)
+    - CV PR-AUC (Std)
+    - Test PR-AUC
+    - Test ROC-AUC
+    - Chosen Threshold (OOF Rec>=75%)
+    - Test Accuracy (@ Chosen Thresh)
+    - Test Precision (@ Chosen Thresh)
+    - Test Recall (@ Chosen Thresh)
+    - Test F1-Score (@ Chosen Thresh)
 
     Args:
-        models_dict: Dictionary mapping model name to fitted Pipeline/GridSearchCV.
+        model_results: Dictionary containing models, CV scores, and OOF probabilities.
         X_test: Held-out test features.
         y_test: Held-out test labels.
-        save_comparison_csv: If True, saves table to reports/model_comparison.csv.
-        csv_path: Destination path for comparison CSV.
+        y_train: Training labels for OOF calibration.
+        target_recall: Desired minimum recall on training OOF.
+        save_comparison_csv: If True, writes to reports/model_comparison.csv.
+        csv_path: File destination path.
 
     Returns:
-        pd.DataFrame: Benchmark comparison table sorted by PR-AUC descending.
+        pd.DataFrame: Comprehensive model benchmark comparison table.
     """
     records = []
 
-    for name, estimator in models_dict.items():
-        # Handle both GridSearchCV objects and direct Pipelines
-        model = estimator.best_estimator_ if hasattr(estimator, "best_estimator_") else estimator
+    for name, data in model_results.items():
+        estimator = data["best_estimator"]
+        oof_probs = data["oof_probabilities"]
+        cv_mean = data["cv_pr_auc_mean"]
+        cv_std = data["cv_pr_auc_std"]
 
-        # Get positive class probability
-        y_proba = model.predict_proba(X_test)[:, 1]
+        # Step 1: Calibrate decision threshold on TRAINING OOF PREDICTIONS ONLY
+        chosen_threshold = calibrate_threshold_from_oof(
+            y_train, oof_probs, target_recall=target_recall
+        )
 
-        # Standard metrics at default 0.5 threshold
-        metrics_05 = compute_classification_metrics(y_test, y_proba, threshold=0.5)
-
-        # Operational metrics at target recall = 0.75
-        opt_thresh, opt_metrics = find_optimal_threshold_for_recall(
-            y_test, y_proba, target_recall=0.75
+        # Step 2: Apply calibrated threshold ONCE to held-out test predictions
+        y_test_proba = estimator.predict_proba(X_test)[:, 1]
+        metrics = compute_classification_metrics(
+            y_test, y_test_proba, threshold=chosen_threshold
         )
 
         records.append(
             {
                 "Model": name,
-                "PR-AUC (Primary)": metrics_05["pr_auc"],
-                "ROC-AUC": metrics_05["roc_auc"],
-                "Accuracy (0.50)": metrics_05["accuracy"],
-                "Precision (0.50)": metrics_05["precision"],
-                "Recall (0.50)": metrics_05["recall"],
-                "F1-Score (0.50)": metrics_05["f1"],
-                "Opt Threshold (Rec>=75%)": opt_thresh,
-                "Precision @ Opt Threshold": opt_metrics["precision"],
-                "Recall @ Opt Threshold": opt_metrics["recall"],
-                "F1 @ Opt Threshold": opt_metrics["f1"],
+                "CV PR-AUC (Mean)": round(cv_mean, 4),
+                "CV PR-AUC (Std)": round(cv_std, 4),
+                "Test PR-AUC": round(metrics["pr_auc"], 4),
+                "Test ROC-AUC": round(metrics["roc_auc"], 4),
+                "Chosen Threshold (OOF Rec>=75%)": round(chosen_threshold, 4),
+                "Test Accuracy": round(metrics["accuracy"], 4),
+                "Test Precision": round(metrics["precision"], 4),
+                "Test Recall": round(metrics["recall"], 4),
+                "Test F1-Score": round(metrics["f1"], 4),
             }
         )
 
-    df_comp = pd.DataFrame(records).sort_values(by="PR-AUC (Primary)", ascending=False)
+    df_comp = pd.DataFrame(records).sort_values(
+        by="CV PR-AUC (Mean)", ascending=False
+    )
 
     if save_comparison_csv:
         csv_path.parent.mkdir(parents=True, exist_ok=True)
@@ -179,33 +198,23 @@ def evaluate_all_models(
 
 
 def plot_benchmark_curves(
-    models_dict: Dict[str, Any],
+    model_results: Dict[str, Dict[str, Any]],
     X_test: pd.DataFrame,
     y_test: pd.Series,
     output_dir: Path = FIGURES_DIR,
 ) -> Tuple[Path, Path]:
-    """Plot and save ROC Curves and Precision-Recall Curves for all benchmark models.
-
-    Args:
-        models_dict: Dict of model names and fitted estimators.
-        X_test: Held-out test features.
-        y_test: Held-out test labels.
-        output_dir: Figures destination directory.
-
-    Returns:
-        Tuple of (roc_curve_path, pr_curve_path)
-    """
+    """Plot and save Precision-Recall and ROC curves for all models on held-out test set."""
     output_dir.mkdir(parents=True, exist_ok=True)
     baseline_churn = y_test.mean()
 
     # 1. Precision-Recall Curves (PRIMARY)
     fig, ax_pr = plt.subplots(figsize=(9, 6))
-    for name, estimator in models_dict.items():
-        model = estimator.best_estimator_ if hasattr(estimator, "best_estimator_") else estimator
+    for name, data in model_results.items():
+        model = data["best_estimator"]
         y_proba = model.predict_proba(X_test)[:, 1]
         prec, rec, _ = precision_recall_curve(y_test, y_proba)
         pr_auc = average_precision_score(y_test, y_proba)
-        ax_pr.plot(rec, prec, lw=2.2, label=f"{name} (PR-AUC = {pr_auc:.3f})")
+        ax_pr.plot(rec, prec, lw=2.2, label=f"{name} (Test PR-AUC = {pr_auc:.3f})")
 
     ax_pr.axhline(
         baseline_churn,
@@ -215,7 +224,7 @@ def plot_benchmark_curves(
         label=f"No-Skill Baseline ({baseline_churn:.1%})",
     )
     ax_pr.set_title(
-        "Precision-Recall Curves (Primary Evaluation Benchmark)",
+        "Precision-Recall Curves on Held-Out Test Set (Primary Evaluation)",
         fontsize=14,
         fontweight="bold",
     )
@@ -230,16 +239,16 @@ def plot_benchmark_curves(
 
     # 2. ROC Curves (SECONDARY)
     fig, ax_roc = plt.subplots(figsize=(9, 6))
-    for name, estimator in models_dict.items():
-        model = estimator.best_estimator_ if hasattr(estimator, "best_estimator_") else estimator
+    for name, data in model_results.items():
+        model = data["best_estimator"]
         y_proba = model.predict_proba(X_test)[:, 1]
         fpr, tpr, _ = roc_curve(y_test, y_proba)
         roc_auc = roc_auc_score(y_test, y_proba)
-        ax_roc.plot(fpr, tpr, lw=2.2, label=f"{name} (ROC-AUC = {roc_auc:.3f})")
+        ax_roc.plot(fpr, tpr, lw=2.2, label=f"{name} (Test ROC-AUC = {roc_auc:.3f})")
 
     ax_roc.plot([0, 1], [0, 1], color="black", linestyle="--", alpha=0.7, label="Random Guess")
     ax_roc.set_title(
-        "Receiver Operating Characteristic (ROC) Curves",
+        "Receiver Operating Characteristic (ROC) Curves on Held-Out Test Set",
         fontsize=14,
         fontweight="bold",
     )
@@ -256,18 +265,21 @@ def plot_benchmark_curves(
 
 
 def plot_confusion_matrices(
-    models_dict: Dict[str, Any],
+    model_results: Dict[str, Dict[str, Any]],
     X_test: pd.DataFrame,
     y_test: pd.Series,
+    y_train: pd.Series,
     output_dir: Path = FIGURES_DIR,
 ) -> Path:
-    """Plot side-by-side Confusion Matrices for all 4 models."""
+    """Plot side-by-side Confusion Matrices evaluated at each model's OOF calibrated threshold."""
     fig, axes = plt.subplots(2, 2, figsize=(12, 10))
     axes = axes.flatten()
 
-    for idx, (name, estimator) in enumerate(models_dict.items()):
-        model = estimator.best_estimator_ if hasattr(estimator, "best_estimator_") else estimator
-        y_pred = model.predict(X_test)
+    for idx, (name, data) in enumerate(model_results.items()):
+        model = data["best_estimator"]
+        thresh = calibrate_threshold_from_oof(y_train, data["oof_probabilities"], target_recall=0.75)
+        y_proba = model.predict_proba(X_test)[:, 1]
+        y_pred = (y_proba >= thresh).astype(int)
         cm = confusion_matrix(y_test, y_pred)
 
         sns.heatmap(
@@ -280,13 +292,13 @@ def plot_confusion_matrices(
             xticklabels=["Retained", "Churned"],
             yticklabels=["Retained", "Churned"],
         )
-        axes[idx].set_title(f"{name} (Threshold=0.50)", fontweight="bold")
+        axes[idx].set_title(f"{name} (OOF Thresh = {thresh:.3f})", fontweight="bold")
         axes[idx].set_xlabel("Predicted Label")
         axes[idx].set_ylabel("True Label")
 
     fig.suptitle(
-        "Model Confusion Matrices on Held-Out Test Set (N=1,409)",
-        fontsize=16,
+        "Confusion Matrices on Held-Out Test Set (Calibrated for Target Recall >= 75%)",
+        fontsize=15,
         fontweight="bold",
         y=1.02,
     )
@@ -294,4 +306,3 @@ def plot_confusion_matrices(
     plt.savefig(save_path, bbox_inches="tight", dpi=300)
     plt.close()
     return save_path
-

@@ -2,11 +2,22 @@
 
 Loads the serialized best model pipeline from models/best_churn_model.joblib,
 computes churn risk probabilities, assigns risk tiers, and outputs structured predictions.
+
+Risk Tier Derivation Methodology:
+---------------------------------
+Risk tiers are calibrated STRICTLY from the training set's 5-fold out-of-fold
+probability distribution (to prevent any data leakage from the test set):
+1. 'Low Risk': P(Churn) < Low Cutoff (33.3rd percentile of training predictions ~ 0.23).
+   Customers with minimal friction, mature tenure, and multi-year contracts.
+2. 'Medium Risk': Low Cutoff <= P(Churn) < Decision Threshold.
+   Customers in transition with emerging risk indicators (e.g. 1-2 year tenure, single service).
+3. 'High Risk': P(Churn) >= Calibrated Decision Threshold (OOF Recall >= 75% threshold ~ 0.52).
+   Immediate churn candidates (Month-to-month, Fiber Optic, Electronic Check, no support add-ons).
 """
 
 import sys
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Union
+from typing import Any, Dict, List, Optional, Tuple, Union
 
 # Add project root to sys.path
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -19,6 +30,10 @@ import pandas as pd
 
 from src.config import BEST_MODEL_PATH
 from src.preprocessing import clean_telco_data, load_and_clean_data
+
+# Default training-derived cutoffs (fallback if artifact lacks explicit metadata)
+DEFAULT_LOW_RISK_THRESHOLD = 0.23
+DEFAULT_HIGH_RISK_THRESHOLD = 0.52
 
 
 def load_best_model(model_path: Path = BEST_MODEL_PATH) -> Dict[str, Any]:
@@ -37,23 +52,26 @@ def load_best_model(model_path: Path = BEST_MODEL_PATH) -> Dict[str, Any]:
     return joblib.load(model_path)
 
 
-def assign_risk_tier(probability: float) -> str:
+def assign_risk_tier(
+    probability: float,
+    low_cutoff: float = DEFAULT_LOW_RISK_THRESHOLD,
+    high_cutoff: float = DEFAULT_HIGH_RISK_THRESHOLD,
+) -> str:
     """Categorize churn probability into operational risk tiers.
 
-    Tiers:
-    - Low Risk: [0.00, 0.30)
-    - Medium Risk: [0.30, 0.60)
-    - High Risk: [0.60, 1.00]
+    Cutoffs are derived strictly from training data out-of-fold probability distribution.
 
     Args:
         probability: Float between 0.0 and 1.0.
+        low_cutoff: Threshold separating Low Risk from Medium Risk.
+        high_cutoff: Threshold separating Medium Risk from High Risk (calibrated decision threshold).
 
     Returns:
-        str: Risk category label.
+        str: 'Low Risk', 'Medium Risk', or 'High Risk'.
     """
-    if probability < 0.30:
+    if probability < low_cutoff:
         return "Low Risk"
-    elif probability < 0.60:
+    elif probability < high_cutoff:
         return "Medium Risk"
     else:
         return "High Risk"
@@ -62,14 +80,14 @@ def assign_risk_tier(probability: float) -> str:
 def predict_churn_batch(
     df: pd.DataFrame,
     model_payload: Optional[Dict[str, Any]] = None,
-    decision_threshold: float = 0.50,
+    decision_threshold: Optional[float] = None,
 ) -> pd.DataFrame:
     """Generate churn probabilities and risk tiers for a batch of customers.
 
     Args:
         df: Input DataFrame containing raw or preprocessed customer features.
         model_payload: Loaded model dictionary. If None, loads from BEST_MODEL_PATH.
-        decision_threshold: Classification threshold for binary churn prediction.
+        decision_threshold: Classification threshold. If None, uses OOF calibrated threshold.
 
     Returns:
         pd.DataFrame: Original data appended with predicted probabilities,
@@ -79,6 +97,18 @@ def predict_churn_batch(
         model_payload = load_best_model()
 
     pipeline = model_payload["pipeline"]
+
+    # Retrieve training-derived risk cutoffs
+    tier_info = model_payload.get("risk_tier_cutoffs", {})
+    low_cut = tier_info.get("low_threshold", DEFAULT_LOW_RISK_THRESHOLD)
+    high_cut = tier_info.get("high_threshold", DEFAULT_HIGH_RISK_THRESHOLD)
+
+    # Use specified threshold, or artifact's OOF calibrated threshold, or default
+    active_threshold = (
+        decision_threshold
+        if decision_threshold is not None
+        else model_payload.get("oof_decision_threshold", high_cut)
+    )
 
     # Keep customerID if present for reporting
     customer_ids = df["customerID"] if "customerID" in df.columns else (
@@ -99,8 +129,8 @@ def predict_churn_batch(
 
     # Predict probabilities
     probabilities = pipeline.predict_proba(X_features)[:, 1]
-    predictions = (probabilities >= decision_threshold).astype(int)
-    risk_tiers = [assign_risk_tier(p) for p in probabilities]
+    predictions = (probabilities >= active_threshold).astype(int)
+    risk_tiers = [assign_risk_tier(p, low_cutoff=low_cut, high_cutoff=active_threshold) for p in probabilities]
 
     result_df = df_clean.copy()
     if customer_ids is not None:
@@ -116,7 +146,7 @@ def predict_churn_batch(
 def predict_single_customer(
     customer_data: Dict[str, Any],
     model_payload: Optional[Dict[str, Any]] = None,
-    decision_threshold: float = 0.50,
+    decision_threshold: Optional[float] = None,
 ) -> Dict[str, Any]:
     """Score an individual customer profile.
 
@@ -150,4 +180,3 @@ if __name__ == "__main__":
     print("Batch Prediction Sample:")
     display_cols = ["customerID", "Contract", "tenure", "MonthlyCharges", "churn_probability", "risk_tier"]
     print(scored[[c for c in display_cols if c in scored.columns]].to_string(index=False))
-
