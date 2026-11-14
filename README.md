@@ -54,6 +54,8 @@ churn-intelligence/
 │   ├── 01_schema.sql                   # Relational DDL definitions
 │   ├── 02_load_data.sql                # Data ingestion scripts
 │   └── 03_churn_analysis.sql           # Analytical SQL queries & metrics
+├── scripts/
+│   └── run_sql_analysis.py             # Diagnostic SQL execution runner
 ├── notebooks/
 │   ├── 01_data_cleaning_eda.ipynb      # Cleaning audit & visual EDA
 │   └── 02_modeling.ipynb               # Model training, CV & evaluation
@@ -164,6 +166,16 @@ Analytical queries in `sql/03_churn_analysis.sql` surfaced critical operational 
    ```bash
    pip install -r requirements.txt
    ```
+
+### Quickstart & Verification
+Run the data ingestion loader and execute the full SQL analysis suite:
+```bash
+# 1. Ingest raw CSV and build relational SQLite database
+python -m src.data_loader
+
+# 2. Execute all 8 diagnostic SQL queries with formatted executive reports
+python scripts/run_sql_analysis.py
+```
 
 ---
 

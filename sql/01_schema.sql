@@ -66,3 +66,4 @@ CREATE INDEX idx_subscriptions_churn ON subscriptions(churn);
 CREATE INDEX idx_subscriptions_tenure ON subscriptions(tenure_months);
 CREATE INDEX idx_transactions_customer ON transactions(customer_id);
 CREATE INDEX idx_transactions_payment ON transactions(payment_method);
+

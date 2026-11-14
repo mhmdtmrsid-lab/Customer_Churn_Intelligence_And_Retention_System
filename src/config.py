@@ -73,3 +73,4 @@ TRANSACTIONS_COLUMNS = [
     "MonthlyCharges",
     "TotalCharges",
 ]
+

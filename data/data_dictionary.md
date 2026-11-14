@@ -125,3 +125,4 @@ Captures billing mechanics, payment preferences, monthly recurring revenue, and 
    - In accordance with engineering rules, the raw file and initial database tables preserve these blank values exactly as ingested; they will be imputed to `0.0` or `monthly_charges` in Phase 2 during the scikit-learn preprocessing pipeline.
 3. **Primary Key Uniqueness**:
    - All 7,043 `customer_id` values are unique; no duplicates exist in the source dataset.
+

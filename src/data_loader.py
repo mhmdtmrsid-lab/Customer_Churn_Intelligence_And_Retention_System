@@ -223,3 +223,4 @@ def get_unified_customer_data(db_path: Optional[Union[str, Path]] = None) -> pd.
 
 if __name__ == "__main__":
     build_sqlite_database()
+
