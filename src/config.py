@@ -41,6 +41,11 @@ RANDOM_STATE = 42
 TARGET_COL = "Churn"
 POSITIVE_CLASS = "Yes"
 
+# Evaluation & Model Selection Metrics
+PRIMARY_SCORING_METRIC = "average_precision"  # PR-AUC for model selection/tuning
+CV_FOLDS = 5
+TEST_SIZE = 0.20
+
 # Normalized Schema Mapping from Raw CSV
 CUSTOMERS_COLUMNS = [
     "customerID",
