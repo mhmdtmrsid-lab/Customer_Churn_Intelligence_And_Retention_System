@@ -49,6 +49,7 @@ dist/
 
 # Data files (keep directory structure via .gitkeep)
 data/raw/*.csv
+!data/raw/telco_churn.csv
 data/raw/*.db
 data/raw/*.sqlite
 data/processed/*.csv
