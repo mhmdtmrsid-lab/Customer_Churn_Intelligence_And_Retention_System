@@ -33,6 +33,7 @@ DB_PATH = DATA_PROCESSED_DIR / "churn.db"
 # Model Artifacts
 BEST_MODEL_PATH = MODELS_DIR / "best_churn_model.joblib"
 MODEL_COMPARISON_CSV_PATH = REPORTS_DIR / "model_comparison.csv"
+REPORT_NUMBERS_JSON_PATH = REPORTS_DIR / "report_numbers.json"
 FEATURE_IMPORTANCE_PATH = REPORTS_DIR / "figures" / "feature_importance.png"
 
 # Reproducibility

@@ -24,7 +24,7 @@ All four candidate classification architectures were preprocessed using leak-fre
 
 ### 1.2 Honest Statistical Comparison: Logistic Regression vs. SVM
 - **Cross-Validation Difference**: Logistic Regression achieved a mean CV PR-AUC of **0.6603**, while Linear SVM achieved **0.6596**—an absolute difference of only **0.0007** (less than 0.1%).
-- **Sampling Noise**: This delta is an order of magnitude smaller than the cross-validation standard deviation across folds ($\pm 0.0192$ for LR and $\pm 0.0167$ for SVM). In a paired comparison across CV folds, this performance difference is statistically indistinguishable from zero.
+- **Sampling Noise**: This delta is an order of magnitude smaller than the cross-validation standard deviation across folds ($\pm 0.0192$ for LR and $\pm 0.0167$ for SVM). This 0.0007 difference falls well within normal fold-to-fold sampling variation.
 - **Held-Out Test Set Performance**: On the test set, SVM achieved $0.6363$ PR-AUC vs. LR's $0.6354$ PR-AUC (a delta of $0.0009$, again well within test sampling error).
 
 ### 1.3 Why Logistic Regression is Chosen Champion
@@ -121,7 +121,7 @@ Evaluating the calibrated model once on the held-out test partition ($N=1,409$):
 - **Observed Test Churn Rate**: **0.2654 (26.54%)**
 - **Mean Calibrated Predicted Probability**: **0.2677 (26.77%)** — aligned within **0.23%** of the empirical churn rate.
 - **Expected Calibration Error (ECE)**: **2.18%** (reduced from 15.04% to 2.18%).
-- **Brier Score Loss**: **0.1380** (significantly better than the uninformative climatological baseline of $0.1950$).
+- **Brier Score Loss**: **0.1380** (substantially lower than the uninformative climatological baseline of $0.1950$).
 - **Brier Skill Score (BSS)**: **29.23%** relative improvement over the climatological baseline:
   $$\text{BSS} = 1 - \frac{\text{BS}}{\text{BS}_{\text{ref}}} = 1 - \frac{0.1380}{0.1950} = +29.23\%$$
 - **Reliability Diagram Verification**: In [calibration_curve.png](file:///d:/Customer%20Churn%20Intelligence%20&%20Retention%20System/reports/figures/calibration_curve.png), the 10 empirical probability bins closely track the 45-degree diagonal across all risk deciles.
