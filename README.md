@@ -1,310 +1,246 @@
 # Customer Churn Intelligence & Retention System
 
 [![Python 3.10+](https://img.shields.io/badge/python-3.10+-blue.svg)](https://www.python.org/downloads/)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
-[![Code Style: Black](https://img.shields.io/badge/code%20style-black-000000.svg)](https://github.com/psf/black)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](#license--credits)
 
-An end-to-end churn intelligence and customer retention platform. This project combines relational SQL customer analytics, exploratory data analysis, leak-free machine learning pipelines (Logistic Regression, KNN, Decision Tree, SVM), hyperparameter tuning, an interactive Plotly/Dash executive dashboard, and a strategic business retention framework.
+An end-to-end churn analytics and prediction platform combining relational SQL diagnostics, leak-free scikit-learn machine learning pipelines, probability calibration, statistical uncertainty bounds, an interactive Plotly/Dash retention dashboard, and a stakeholder business report.
 
 ---
 
 ## Table of Contents
-- [Project Overview](#project-overview)
-- [Business Problem](#business-problem)
+- [Overview & Business Problem](#overview--business-problem)
+- [Dataset Provenance & Relational Architecture](#dataset-provenance--relational-architecture)
+- [Data Limitations & Analytical Scope](#data-limitations--analytical-scope)
 - [Repository Structure](#repository-structure)
-- [System Architecture](#system-architecture)
-- [Implementation Roadmap](#implementation-roadmap)
-- [Getting Started](#getting-started)
-- [SQL Customer Analytics](#sql-customer-analytics)
-- [Machine Learning & Model Comparison](#machine-learning--model-comparison)
+- [Setup From Scratch](#setup-from-scratch)
+- [How to Run Each Pipeline](#how-to-run-each-pipeline)
+- [Results Summary & Model Comparison](#results-summary--model-comparison)
+- [Methodology Notes](#methodology-notes)
 - [Interactive Dashboard](#interactive-dashboard)
-- [Executive Business Report](#executive-business-report)
-- [License](#license)
+- [Reproducibility & Testing](#reproducibility--testing)
+- [Optional Extension Status (Phase 7)](#optional-extension-status-phase-7)
+- [License & Credits](#license--credits)
 
 ---
 
-## Project Overview
-Subscription businesses face persistent revenue leakage when customer churn is addressed reactively rather than proactively. This project establishes an end-to-end data science and decision-intelligence system designed to:
-1. **Model and Analyze Relational Customer Data**: Store multi-entity customer records (profiles, subscriptions, transactions, support tickets) in an optimized relational database and extract churn patterns via analytical SQL queries.
-2. **Diagnose Churn Drivers via EDA**: Quantify behavioral patterns, support ticket friction, tenure decline, and contract vulnerabilities.
-3. **Predict Individual Churn Risk**: Train and evaluate multiple classification algorithms using scikit-learn `Pipeline` and `ColumnTransformer` constructs to eliminate data leakage.
-4. **Empower Retention Operations**: Deploy an interactive Plotly/Dash decision dashboard featuring real-time KPI monitoring and a prioritized high-risk customer intervention table.
-5. **Deliver Actionable Business Value**: Translate model outputs and statistical findings into financial retention strategies and targeted operational interventions.
+## Overview & Business Problem
+
+Subscription businesses lose substantial recurring revenue when attrition is detected only after cancellation requests arrive. Conversely, blanket retention discounts erode margin when applied to customers who were unlikely to leave. This project delivers a data-driven retention workflow:
+
+1. **Relational SQL Diagnostics:** Normalizes customer records into SQLite and quantifies churn patterns across contract types, tenure cohorts, billing friction, service architecture, and demographics.
+2. **Leak-Free Cleaning & EDA:** Standardizes billing edge cases and categorical levels without touching raw files.
+3. **Calibrated Churn Prediction:** Benchmarks four classification models using Stratified Cross-Validation optimizing **PR-AUC (`average_precision`)**, applies training-only probability calibration (`CalibratedClassifierCV`), and selects the operational threshold (`0.3036`) strictly on out-of-fold training predictions.
+4. **Actionable Retention Watchlist:** Generates leak-free out-of-fold risk scores across all `7,043` accounts and surfaces active high-risk customers (`Churn = No`) in a Plotly/Dash dashboard prioritized by expected monthly exposure (`Churn Probability × Monthly Charges`).
+5. **Executive Decision Report:** Translates statistical results into A/B test playbooks and break-even economics for non-technical stakeholders in [reports/final_business_report.md](reports/final_business_report.md).
+
+- **Business Framing:** [docs/business_problem.md](docs/business_problem.md)
+- **Executive Stakeholder Report:** [reports/final_business_report.md](reports/final_business_report.md)
+- **Technical Model & Calibration Audit:** [reports/model_justification_and_interpretation.md](reports/model_justification_and_interpretation.md)
+- **Machine-Readable Verified Numbers:** [reports/report_numbers.json](reports/report_numbers.json)
 
 ---
 
-## Business Problem
-Detailed documentation of the business context, objectives, risk criteria, and success metrics is available in:
-- [docs/business_problem.md](docs/business_problem.md)
+## Dataset Provenance & Relational Architecture
+
+This project uses the real-world public **IBM Telco Customer Churn** dataset ([data/raw/telco_churn.csv](data/raw/telco_churn.csv)), containing **7,043** unique customer accounts and **21** attributes (`1,869` churned = **26.54%**, `5,174` retained = **73.46%**, total monthly billing = `$456,116.60`, mean bill = `$64.76/mo`). Detailed schema notes live in [data/data_dictionary.md](data/data_dictionary.md).
+
+### Normalized SQLite Schema (`data/processed/churn.db`)
+To mirror enterprise relational reporting without fabricating data, the raw CSV is normalized via [sql/01_schema.sql](sql/01_schema.sql) and [src/data_loader.py](src/data_loader.py) into three tables:
+1. **`customers`:** `customerID`, `gender`, `SeniorCitizen`, `Partner`, `Dependents`.
+2. **`subscriptions`:** `customerID`, `tenure`, `PhoneService`, `MultipleLines`, `InternetService`, `OnlineSecurity`, `OnlineBackup`, `DeviceProtection`, `TechSupport`, `StreamingTV`, `StreamingMovies`, `Contract`, `Churn`.
+3. **`transactions`:** `customerID`, `PaperlessBilling`, `PaymentMethod`, `MonthlyCharges`, `TotalCharges`.
+
+> **Note on `support_tickets`:** The raw IBM Telco CSV contains no support ticket or escalation logs (`TechSupport` is a paid plan add-on, not a ticket table). Per stakeholder alignment, no synthetic support ticket data was generated.
+
+### Key SQL & EDA Findings
+- **Contract Type:** Month-to-month contracts churned at **42.71%** (`1,655` / `3,875`), compared with **11.27%** for 1-year and **2.83%** for 2-year contracts.
+- **First-Year Tenure Cliff:** Customers at **0–12 months** churned at **47.44%** (`1,037` / `2,186`), accounting for `55.5%` of all departures; **49–72 months** accounts churned at **9.51%**.
+- **Billing Friction:** **Electronic check** accounts churned at **45.29%** overall (**49.77%** when combined with Paperless Billing), vs. **15.24%** for automatic credit cards and **16.71%** for automatic bank transfers.
+- **Infrastructure & TechSupport:** **Fiber optic** without TechSupport churned at **49.37%** vs. **22.63%** with TechSupport (**7.40%** for phone-only accounts without internet).
+- **High-Risk Micro-Cluster (SQL Query 8):** `1,138` accounts combining *Month-to-month + Fiber optic + No TechSupport + Electronic check* churned at **62.92%** (`716` lost; `$85.91` average monthly bill; `$97,767.65` total monthly billing).
+
+---
+
+## Data Limitations & Analytical Scope
+
+- **No Calendar Dates:** There are no signup timestamps or billing calendar dates. All lifecycle plots measure **tenure in months since signup**, not calendar trends.
+- **No Support Ticket History:** Support escalations and outage frequency cannot be analyzed because the public CSV lacks ticket logs.
+- **One-Month Snapshot Labels:** `Churn = Yes` means the customer left within the last month. An "active" account (`Churn = No`) simply stayed during that period; in production, scoring runs on live accounts with unknown future outcomes, so the active-only watchlist demonstrates operational triage.
+- **Monthly Exposure vs. Lifetime Value:** Expected Monthly Revenue at Risk (`MonthlyCharges × P_OOF(Churn)`) represents one-month recurring billing exposure, not multi-year Customer Lifetime Value (LTV) loss.
+- **Observational & Conditional Coefficients:** Model coefficients and odds ratios reflect conditional statistical associations, not causal guarantees; interventions require randomized A/B tests before full rollout.
+- **Conditional Add-On Caveat:** Standardizing `"No internet service"` to `"No"` means add-on coefficients (`TechSupport`, `OnlineSecurity`, etc.) are interpreted conditional on `InternetService`.
+- **Sample Transferability:** Public sample data patterns (`26.54%` churn) do not automatically generalize to another business without retraining on internal records.
 
 ---
 
 ## Repository Structure
 
 ```text
-churn-intelligence/
-├── README.md                          # Master project documentation
-├── requirements.txt                    # Pinned project dependencies
-├── .gitignore                          # Git ignore rules
+Customer Churn Intelligence & Retention System/
+├── README.md                                  # Master project documentation
+├── requirements.txt                           # Pinned Python dependencies
+├── .gitignore                                 # Ignores venv, caches, processed CSV/DBs
 ├── data/
-│   ├── raw/                            # Raw data & SQLite database
-│   ├── processed/                      # Preprocessed & cleaned datasets
-│   └── data_dictionary.md              # Feature definitions & data schema
+│   ├── raw/                                   # Immutable source CSV (telco_churn.csv)
+│   ├── processed/                             # Generated cleaned CSV, scored CSV & churn.db
+│   └── data_dictionary.md                     # Feature & table definitions
 ├── sql/
-│   ├── 01_schema.sql                   # Relational DDL definitions
-│   ├── 02_load_data.sql                # Data ingestion scripts
-│   └── 03_churn_analysis.sql           # Analytical SQL queries & metrics
+│   ├── 01_schema.sql                          # SQLite relational DDL
+│   ├── 02_load_data.sql                       # SQL ingestion reference
+│   └── 03_churn_analysis.sql                  # 8 diagnostic SQL queries & business notes
 ├── scripts/
-│   └── run_sql_analysis.py             # Diagnostic SQL execution runner
+│   ├── run_sql_analysis.py                    # Executes all 8 SQL queries with formatted output
+│   ├── generate_eda_figures.py                # Generates EDA figures 01-09
+│   ├── create_eda_notebook.py                 # Generates notebooks/01_data_cleaning_eda.ipynb
+│   ├── create_modeling_notebook.py            # Generates notebooks/02_modeling.ipynb
+│   ├── run_phase4_evaluation.py               # Calibration curve, ECE, BSS & bootstrap CIs
+│   └── export_report_numbers.py               # Exports verified numbers to report_numbers.json
 ├── notebooks/
-│   ├── 01_data_cleaning_eda.ipynb      # Cleaning audit & visual EDA
-│   └── 02_modeling.ipynb               # Model training, CV & evaluation
+│   ├── 01_data_cleaning_eda.ipynb             # Executed cleaning & EDA notebook
+│   └── 02_modeling.ipynb                      # Executed modeling, tuning & evaluation notebook
 ├── src/
 │   ├── __init__.py
-│   ├── config.py                       # Global project paths & hyperparameters
-│   ├── data_loader.py                  # Database connection & querying
-│   ├── preprocessing.py               # Leak-free cleaning & transformation pipelines
-│   ├── train.py                        # Model training & hyperparameter search
-│   ├── evaluate.py                     # Performance evaluation & ROC/PR curves
-│   ├── predict.py                      # Batch/single inference module
-│   └── score_all.py                    # Leak-free OOF scoring pipeline for all 7,043 accounts
+│   ├── config.py                              # Centralized paths, seeds & CV constants
+│   ├── data_loader.py                         # Raw ingestion & SQLite builder
+│   ├── preprocessing.py                       # Data cleaning & leak-free ColumnTransformer
+│   ├── train.py                               # 5-fold Stratified CV tuning & training calibration
+│   ├── evaluate.py                            # PR-AUC/ROC-AUC metrics, ECE, BSS & bootstrap CIs
+│   ├── predict.py                             # Batch/single inference & risk tier assignment
+│   └── score_all.py                           # 5-fold OOF scoring for all 7,043 customers
 ├── dashboard/
-│   ├── app.py                          # Plotly/Dash interactive application
-│   ├── components.py                   # KPI cards, Plotly charts & DataTable layout
-│   └── callbacks.py                    # Interactive chart & table filter callbacks
+│   ├── __init__.py
+│   ├── app.py                                 # Plotly/Dash server entry point
+│   ├── components.py                          # KPI cards, Plotly charts & DataTable layout
+│   └── callbacks.py                           # Active-only toggle, chart & watchlist callbacks
 ├── tests/
-│   └── test_dashboard_data.py          # Scored table & dashboard verification suite
-├── models/                             # Serialized models & metadata (.joblib)
+│   └── test_dashboard_data.py                 # Scored table, active KPI & Dash callback tests
+├── models/
+│   └── best_churn_model.joblib                # Persisted calibrated L1 Logistic Regression (45.2 KB)
 ├── reports/
-│   ├── figures/                        # Generated evaluation & EDA charts
-│   ├── model_comparison.csv            # Cross-model benchmark metrics
-│   └── final_business_report.md        # Executive stakeholder report
-├── api/                                # Optional FastAPI service
-│   └── main.py
-└── docs/
-    └── business_problem.md             # Business framing & problem formulation
+│   ├── figures/                               # 15 generated EDA & evaluation PNGs
+│   ├── model_comparison.csv                   # 4-model CV & held-out test benchmarks
+│   ├── model_justification_and_interpretation.md  # Champion justification & odds-ratio audit
+│   ├── report_numbers.json                    # Traceable numbers snapshot for report & README
+│   └── final_business_report.md               # Non-technical stakeholder report & ROI guide
+├── docs/
+│   ├── business_problem.md                    # Business framing & project charter
+│   └── dashboard_screenshot.png               # Live Dash dashboard screenshot
+└── api/                                       # Placeholder for optional Phase 7 FastAPI extension
 ```
 
 ---
 
-## System Architecture
+## Setup From Scratch
 
-```text
-+-----------------------+      +------------------------+      +---------------------------+
-|  Relational Database  | ---> |   SQL Analytics Engine | ---> | Cleaning & Preprocessing  |
-|  (SQLite 4 Tables)    |      |   (Churn Segmentation) |      | (Leak-Free Pipeline)      |
-+-----------------------+      +------------------------+      +---------------------------+
-                                                                             |
-                                                                             v
-+-----------------------+      +------------------------+      +---------------------------+
-|  Plotly/Dash Decision | <--- |   High-Risk Predictions| <--- | Machine Learning Models   |
-|  Executive Dashboard  |      |   (Probabilities & CSV)|      | (LogReg, KNN, DT, SVM)    |
-+-----------------------+      +------------------------+      +---------------------------+
+Prerequisites: **Python 3.10+** (verified on Python `3.11.7`) and **Git**.
+
+```powershell
+# 1. Clone the repository and enter the project folder
+git clone <repository-url>
+cd "Customer Churn Intelligence & Retention System"
+
+# 2. Create and activate an isolated virtual environment (Windows PowerShell)
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+
+# 3. Install pinned dependencies
+pip install -r requirements.txt
+```
+*(On Linux/macOS, activate with `source .venv/bin/activate` and replace `.\.venv\Scripts\python.exe` below with `python`.)*
+
+---
+
+## How to Run Each Pipeline
+
+```powershell
+# 1. Build the normalized SQLite database (data/processed/churn.db)
+.\.venv\Scripts\python.exe -m src.data_loader
+
+# 2. Execute all 8 diagnostic SQL queries
+.\.venv\Scripts\python.exe scripts/run_sql_analysis.py
+
+# 3. Run data cleaning and save data/processed/cleaned_churn.csv
+.\.venv\Scripts\python.exe -m src.preprocessing
+
+# 4. Generate EDA publication figures (reports/figures/01..09.png)
+.\.venv\Scripts\python.exe scripts/generate_eda_figures.py
+
+# 5. Train & tune all 4 models, calibrate on training data, and persist champion artifact
+.\.venv\Scripts\python.exe -m src.train
+
+# 6. Run Phase 4 calibration diagnostics & 2,000-resample bootstrap CIs
+.\.venv\Scripts\python.exe scripts/run_phase4_evaluation.py
+
+# 7. Generate leak-free out-of-fold scores for all 7,043 customers (data/processed/scored_customers.csv)
+.\.venv\Scripts\python.exe -m src.score_all
+
+# 8. Export verified numbers to reports/report_numbers.json
+.\.venv\Scripts\python.exe scripts/export_report_numbers.py
+
+# 9. Run automated data integrity & dashboard callback tests
+.\.venv\Scripts\python.exe -m pytest -v tests/test_dashboard_data.py
+
+# 10. Launch the interactive Plotly/Dash dashboard (http://127.0.0.1:8050/)
+.\.venv\Scripts\python.exe dashboard/app.py
 ```
 
 ---
 
-## Implementation Roadmap
+## Results Summary & Model Comparison
 
-- [x] **Phase 0: Setup & Architecture Baseline** - Repository initialization, environments, directory tree, business documentation.
-- [x] **Phase 1: Relational Data Engineering & SQL Analytics** - Normalized SQLite database (`customers`, `subscriptions`, `transactions`), schema design, reproducible ingestion loader, data dictionary, and 8 diagnostic SQL scripts with business interpretations.
-- [x] **Phase 2: Data Cleaning & Exploratory Data Analysis** - Modular cleaning pipeline in `src/preprocessing.py`, 5 documented data decisions (imputing 11 TotalCharges blanks to 0.0 for tenure=0, category standardization), executed Jupyter EDA notebook, and 9 publication-quality figures in `reports/figures/`.
-- [x] **Phase 3: Classification Modeling & Hyperparameter Optimization** - Leak-free `ColumnTransformer` inside scikit-learn/imblearn pipelines, 4 tuned models (Logistic Regression, KNN with SMOTE, Decision Tree, SVM) optimizing for PR-AUC via 5-fold Stratified CV, held-out test evaluation, and model persistence to `models/best_churn_model.joblib`.
-- [x] **Phase 4: Comprehensive Model Evaluation & Benchmarking** - Written model justification and odds-ratio interpretation ([reports/model_justification_and_interpretation.md](reports/model_justification_and_interpretation.md)), probability calibration audit (Brier score: 0.1380, BSS: 29.23%, ECE: 2.18%), and 2,000-resample non-parametric bootstrap 95% confidence intervals for Test PR-AUC and ROC-AUC.
-- [x] **Phase 5: Interactive Executive Dashboard** - Production Plotly/Dash app (`dashboard/app.py`) reading leak-free out-of-fold calibrated scores (`src/score_all.py`), with KPI row, segment & subscription breakdowns, churn rate by tenure (months), filterable/exportable high-risk customer table, and verification tests (`tests/test_dashboard_data.py`).
-- [ ] **Phase 6: Final Business Strategy Report & Presentation** - Executive report with retention ROI calculations and non-technical business recommendations.
-- [ ] **Phase 7: Optional Production Extension** - MLflow model registry and FastAPI endpoint with Pydantic validation.
+All numbers below are sourced directly from [reports/report_numbers.json](reports/report_numbers.json) and [reports/model_comparison.csv](reports/model_comparison.csv) on the held-out stratified test split ($N=1,409$, `374` churners = `26.54%`).
 
----
+| Model | CV PR-AUC (Mean $\pm$ Std) | Test PR-AUC | Test ROC-AUC | Threshold (OOF Rec $\ge$ 75%) | Test Accuracy | Test Precision | Test Recall | Test F1 |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **Logistic Regression (Calibrated)** | **0.6603 $\pm$ 0.0192** | **0.6354** | **0.8420** | **0.3036** | **0.7544** | **0.5260** | **0.7567** | **0.6206** |
+| **Support Vector Machine (SVM)** | 0.6596 $\pm$ 0.0167 | 0.6363 | 0.8374 | 0.3831 | 0.7473 | 0.5160 | 0.7781 | 0.6205 |
+| **Decision Tree** | 0.6278 $\pm$ 0.0286 | 0.6255 | 0.8332 | 0.5231 | 0.7431 | 0.5107 | 0.7674 | 0.6132 |
+| **K-Nearest Neighbors (KNN)** | 0.6242 $\pm$ 0.0072 | 0.6224 | 0.8314 | 0.5833 | 0.7346 | 0.5000 | 0.7647 | 0.6047 |
 
-## Machine Learning Modeling & Cross-Validation Results
-
-The modeling architecture (`src/train.py`, `src/evaluate.py`, `src/predict.py`) enforces strict enterprise engineering standards:
-- **No Data Leakage**: All scalers, imputers, and one-hot encoders live inside `ColumnTransformer` instances embedded directly within each model's cross-validation pipeline.
-- **Stratified Partitioning**: 80% train ($N=5,634$) and 20% held-out test ($N=1,409$), stratified by target churn. The test partition was held out and never accessed during hyperparameter tuning.
-- **Primary Optimization Metric**: **PR-AUC (`average_precision`)** across 5-fold Stratified Cross-Validation.
-- **Probability Calibration (Training Data Only)**: Because `class_weight='balanced'` shifts prior predicted probabilities (mean uncalibrated test prediction was 41.58% vs 26.54% observed churn, with ECE 15.04%), a `CalibratedClassifierCV(cv=5, method='sigmoid')` step was fitted strictly on training data. This brought test ECE down to **2.18%** and mean predicted probability to **26.77%** (matching the observed 26.54% churn rate), validating the expected revenue loss calculations.
-- **Leakage-Free Threshold Selection**: The decision threshold was calibrated **strictly using out-of-fold calibrated predictions on the training set** (`cross_val_predict` with Stratified 5-Fold CV) targeting Recall $\ge 75\%$, yielding **$T^* = 0.3036$**, then applied **once** to the held-out test set.
-- **Operational Risk Tier Derivation**: Customer risk tiers in `src/predict.py` are derived strictly from the training set's calibrated probability distribution (not the test set):
-  - **Low Risk**: $P(\text{Churn}) < 0.0809$ (33.3rd percentile of training predictions).
-  - **Medium Risk**: $0.0809 \le P(\text{Churn}) < 0.3036$.
-  - **High Risk**: $P(\text{Churn}) \ge 0.3036$ (re-selected calibrated decision threshold).
-
-### Comprehensive Benchmark Comparison (`reports/model_comparison.csv`)
-| Model | CV PR-AUC (Mean) | CV PR-AUC (Std) | Test PR-AUC | Test ROC-AUC | Chosen Threshold (OOF Rec $\ge$ 75%) | Test Accuracy | Test Precision | Test Recall | Test F1-Score |
-| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| **Logistic Regression (Calibrated)** | **0.6603** | 0.0192 | **0.6354** | **0.8420** | **0.3036** | **0.7544** | **0.5260** | **0.7567** | **0.6206** |
-| **Support Vector Machine (SVM)** | 0.6596 | 0.0167 | 0.6363 | 0.8374 | 0.3831 | 0.7473 | 0.5160 | 0.7781 | 0.6205 |
-| **Decision Tree** | 0.6278 | 0.0286 | 0.6255 | 0.8332 | 0.5231 | 0.7431 | 0.5107 | 0.7674 | 0.6132 |
-| **K-Nearest Neighbors (KNN)** | 0.6242 | 0.0072 | 0.6224 | 0.8314 | 0.5833 | 0.7346 | 0.5000 | 0.7647 | 0.6047 |
-
-> **Honest Champion Model Justification**:
-> Logistic Regression (0.6603 CV PR-AUC) and SVM (0.6596 CV PR-AUC) differ by only **0.0007** (less than 0.001), which is well within cross-validation standard deviation ($\pm 0.017 - 0.019$). The statistical performance of LR and SVM is near-equal and within normal sampling noise. **Logistic Regression is selected as champion** for operational simplicity, measured single-customer inference latency (3.30 ms single / 17.52 ms calibrated ensemble), transparent odds-ratio interpretability, lightweight artifact footprint (45.2 KB), and ease of production deployment.
-
-### Champion L1 Regularized Coefficients Audit (Conditional & Observational)
-*Note: All coefficients and odds ratios are observational and conditional on other features, not causal.*
-- **Collinearity Between `tenure`, `MonthlyCharges`, and `TotalCharges` ($r = 0.826$)**:
-  - `tenure`: $\beta = -1.1451$ (Odds Ratio = 0.3182). Holding monthly charges and other variables constant, longer tenure is associated with a 68.2% reduction in the odds of churn.
-  - `TotalCharges`: $\beta = +0.4739$ (Odds Ratio = 1.6062). Holding tenure and monthly charges constant, each standard deviation increase in total charges is associated with a 60.6% increase in the odds of churn. This positive coefficient is driven by collinearity with tenure and monthly charges: holding current tenure and current monthly charges constant, higher cumulative billing reflects higher historical service tiers and plan adjustments, capturing residual billing sensitivity rather than an independent causal effect.
-  - `MonthlyCharges`: $\beta = -0.2689$ (Odds Ratio = 0.7642).
-  - *Finding*: L1 regularization did not eliminate `TotalCharges`. Both `tenure` and `TotalCharges` remain active with opposing signs, confirming that tenure is the primary mitigating factor while total charges acts conditionally to adjust for higher historical bill amounts.
-- **Top 5 Positive Churn Drivers (Higher Odds of Churn)**:
-  1. `InternetService_Fiber optic`: $\beta = +0.9970$ ($\text{OR} = 2.7101$, +171.0% odds of churn vs. DSL)
-  2. `TotalCharges`: $\beta = +0.4739$ ($\text{OR} = 1.6062$, +60.6% odds of churn)
-  3. `PaymentMethod_Electronic check`: $\beta = +0.3969$ ($\text{OR} = 1.4872$, +48.7% odds of churn vs. automated)
-  4. `PaperlessBilling_Yes`: $\beta = +0.3346$ ($\text{OR} = 1.3974$, +39.7% odds of churn)
-  5. `StreamingMovies_Yes`: $\beta = +0.3299$ ($\text{OR} = 1.3909$, +39.1% odds of churn)
-- **Top 5 Negative Churn Drivers (Retention Anchors — Lower Odds of Churn)**:
-  1. `Contract_Two year`: $\beta = -1.4262$ ($\text{OR} = 0.2402$, -76.0% odds of churn vs. month-to-month)
-  2. `tenure`: $\beta = -1.1451$ ($\text{OR} = 0.3182$, -68.2% odds of churn per std dev)
-  3. `InternetService_No`: $\beta = -1.0344$ ($\text{OR} = 0.3554$, -64.5% odds of churn vs. DSL)
-  4. `Contract_One year`: $\beta = -0.7216$ ($\text{OR} = 0.4859$, -51.4% odds of churn)
-  5. `OnlineSecurity_Yes`: $\beta = -0.3737$ ($\text{OR} = 0.6882$, -31.2% odds of churn)
-
-### Statistical Calibration & Bootstrap 95% Confidence Intervals
-Detailed reporting is available in [reports/model_justification_and_interpretation.md](reports/model_justification_and_interpretation.md):
-- **Probability Calibration**: Brier score loss of **0.1380** (vs. 0.1950 climatological baseline), yielding a **Brier Skill Score of 29.23%** and Expected Calibration Error of **2.18%**. Mean predicted probability is **26.77%** vs. **26.54%** observed churn (`reports/figures/calibration_curve.png`).
-- **2,000-Iteration Bootstrap 95% CIs** (`reports/figures/bootstrap_confidence_intervals.png`):
-  - **Test PR-AUC**: **0.6354** (95% CI: **[0.5852, 0.6899]**) — about 2.4x lift above the $26.54\%$ no-skill baseline.
-  - **Test ROC-AUC**: **0.8420** (95% CI: **[0.8214, 0.8641]**) — confirming stable ranking performance across resamples.
+### Champion Highlights (`models/best_churn_model.joblib`, `45.2 KB`)
+- **Champion Choice:** Logistic Regression and Linear SVM differ by only `0.0007` in CV PR-AUC (well within sampling noise $\pm 0.019$). Logistic Regression is selected for operational simplicity, fast inference (`3.30 ms` single pipeline / `17.52 ms` 5-fold calibrated ensemble), and transparent log-odds interpretability.
+- **Test Confusion Matrix ($N=1,409$ at Threshold `0.3036`):** Caught **283 of 374** churners (`75.67%` recall), flagged **538** total accounts (**255** false alarms, `52.60%` precision — about `2.0x` higher than the `26.54%` baseline), and cleared **780 of 1,035** retained accounts (`75.36%` specificity).
+- **2,000-Resample Bootstrap 95% CIs:** Test PR-AUC `0.6354` (**95% CI: `[0.5852, 0.6899]`**, about `2.4x` lift over `0.2654` baseline); Test ROC-AUC `0.8420` (**95% CI: `[0.8214, 0.8641]`**).
+- **Calibration Audit (Test Set):** Mean predicted probability **26.77%** vs. observed **26.54%**; Brier Score **0.1380** (**+29.24%** Brier Skill Score vs. `0.1950` baseline); Expected Calibration Error **2.18%**.
 
 ---
 
-## Data Cleaning & Exploratory Data Analysis (EDA)
+## Methodology Notes
 
-The cleaning pipeline is encapsulated in `src/preprocessing.py` and visualized in `notebooks/01_data_cleaning_eda.ipynb`.
-
-### Data Cleaning Decision Log
-1. **TotalCharges Blank Imputation**: The raw CSV contained 11 blank strings (`' '`). Audit confirmed all 11 have `tenure = 0` and `Churn = 'No'`. These accounts are newly acquired subscribers who have not yet reached their first billing cycle. Converted `' '` to `0.0` (lifetime revenue collected = $0.00). Raw source files remain 100% untouched.
-2. **MultipleLines Standardization**: Standardized `'No phone service'` to `'No'`. A subscriber without phone service (`PhoneService = 'No'`) logically cannot have multiple lines. This eliminates redundant categorical dimensions.
-3. **Internet Service Add-on Standardization**: Collapsed `'No internet service'` to `'No'` across 6 feature columns: `OnlineSecurity`, `OnlineBackup`, `DeviceProtection`, `TechSupport`, `StreamingTV`, and `StreamingMovies`. Since `InternetService` already captures connectivity infrastructure (`'DSL'`, `'Fiber optic'`, `'No'`), this avoids generating 6 duplicate dummy variables and eliminates collinearity.
-   > **Interpretation Caveat**: Collapsing `'No internet service'` into `'No'` means that add-on coefficients (`TechSupport`, `OnlineSecurity`, etc.) must be interpreted **conditional on `InternetService`**. Customers without internet service churn at only **7.40%**, whereas internet subscribers without `TechSupport` churn at **41.6%** (and **49.37%** for Fiber optic subscribers without `TechSupport`).
-4. **SeniorCitizen Type Consistency**: Standardized integer `0/1` to categorical `'No'/'Yes'`.
-5. **Target Encoding**: Formatted `churn_value` (`1` = Churned, `0` = Retained) for machine learning, while retaining categorical `'Churn'` (`'Yes'`/`'No'`) for visual reporting.
-
-### Evaluation & Scoring Metric Framework
-- **Primary Metric**: **PR-AUC (`average_precision`)** is the single optimization and model selection metric for cross-validation and hyperparameter tuning. Due to the 2.77:1 class imbalance, Precision-Recall AUC focuses directly on the minority churn class without being inflated by true negatives.
-- **Secondary Metrics**: ROC-AUC, Recall, Precision, and F1-Score are reported across all benchmark models. The production classification threshold is determined post-training based on required business recall.
-
-### Published EDA Figures (`reports/figures/`)
-- `01_churn_distribution.png`: Target volume (5,174 retained vs. 1,869 churned) and class ratio (26.54% churn).
-- `02_contract_churn_rate.png`: Contract attrition (Month-to-month: 42.71%, 1-Year: 11.27%, 2-Year: 2.83%).
-- `03_tenure_distribution_by_churn.png`: KDE density and cohort breakdown demonstrating the steep first-year cliff (0-12m: 47.44% churn).
-- `04_monthly_charges_distribution.png`: KDE and boxplot highlighting churner concentration at higher monthly fees (median $79.65 vs. $64.43).
-- `05_payment_method_churn.png`: Peak churn associated with Electronic Check + Paperless Billing (49.77%).
-- `06_internet_and_tech_support_churn.png`: Fiber optic without Tech Support (49.37% churn) vs. with Tech Support (22.63% churn).
-- `07_correlation_heatmap.png`: Pearson correlation matrix ranked against churn propensity.
-- `08_senior_and_dependents_churn.png`: Demographic vulnerability of solo senior citizens (49.20% churn) vs. anchored family accounts (13.75%).
-- `09_total_charges_vs_tenure.png`: Scatter plot confirming the 11 tenure=0 records at TotalCharges=$0.
-
----
-
-## Data Provenance & Relational Architecture
-
-The system utilizes the real-world **IBM Telco Customer Churn** dataset (`data/raw/telco_churn.csv`), containing 7,043 customer accounts and 21 attributes with a 26.54% overall churn rate.
-
-### Normalized Relational Schema
-To support relational database querying and enterprise governance, the flat source CSV is normalized into a SQLite relational database (`data/processed/churn.db`) comprising three tables:
-1. **`customers`** (Demographics): Derived from real columns `customerID`, `gender`, `SeniorCitizen`, `Partner`, `Dependents`.
-2. **`subscriptions`** (Services & Contracts): Derived from real columns `customerID`, `tenure`, `PhoneService`, `MultipleLines`, `InternetService`, `OnlineSecurity`, `OnlineBackup`, `DeviceProtection`, `TechSupport`, `StreamingTV`, `StreamingMovies`, `Contract`, `Churn`.
-3. **`transactions`** (Billing & Charges): Derived from real columns `customerID`, `PaperlessBilling`, `PaymentMethod`, `MonthlyCharges`, `TotalCharges`.
-
-> **Note on `support_tickets`**:
-> The raw Telco dataset contains zero ticket logs (`TechSupport` is an add-on subscription feature, not a support interaction log). In consultation with stakeholders and per project guidelines, no synthetic support ticket data was generated to guarantee 100% real data integrity across all analytical and modeling steps.
-
----
-
-## SQL Customer Analytics Findings
-
-Analytical queries in `sql/03_churn_analysis.sql` surfaced critical operational patterns:
-- **Baseline Churn Rate**: **26.54%** (1,869 churners out of 7,043 customers).
-- **Contract Type Sensitivity**: Month-to-month contracts churn at **42.71%**, compared to **11.27%** for 1-year and **2.83%** for 2-year contracts.
-- **Tenure Vulnerability**: First-year subscribers (0–12 months) churn at **47.44%**, accounting for over 55% of all company churn. Mature accounts (49–72 months) churn at only **9.51%**.
-- **Payment Friction**: Customers paying via **Electronic Check with Paperless Billing** churn at **49.77%**, whereas automatic credit card and bank transfer subscribers churn at **10–20%**.
-- **Support & Product Add-ons**: Fiber optic subscribers without `TechSupport` churn at **49.37%**; subscribing to `TechSupport` cuts churn by more than half down to **22.63%**.
-- **Critical Risk Micro-Cluster**: 1,138 customers on Month-to-month contracts with Fiber Optic, no Tech Support, and paying via Electronic Check churn at **62.92%** with an average bill of **$85.91/mo** ($97.7k+ monthly recurring revenue at risk).
-
----
-
-## Getting Started
-
-### Prerequisites
-- Python 3.10+ (tested on Python 3.11)
-- Git
-
-### Installation
-1. Clone the repository and navigate to the project directory:
-   ```bash
-   git clone <repository_url>
-   cd "Customer Churn Intelligence & Retention System"
-   ```
-
-2. Create and activate a virtual environment:
-   ```bash
-   python -m venv .venv
-   # Windows:
-   .venv\Scripts\activate
-   # Linux/macOS:
-   source .venv/bin/activate
-   ```
-
-3. Install pinned dependencies:
-   ```bash
-   pip install -r requirements.txt
-   ```
-
-### Quickstart & Verification
-Run the data ingestion loader and execute the full SQL analysis suite:
-```bash
-# 1. Ingest raw CSV and build relational SQLite database
-python -m src.data_loader
-
-# 2. Execute all 8 diagnostic SQL queries with formatted executive reports
-python scripts/run_sql_analysis.py
-```
+- **Zero Data Leakage:** All imputation (`SimpleImputer`), scaling (`StandardScaler`), one-hot encoding (`OneHotEncoder`), and oversampling (`SMOTE` for KNN) live inside `imblearn`/`sklearn` pipelines fitted strictly on training folds. The `1,409`-row test set remained completely isolated during tuning, calibration, and threshold selection.
+- **Imbalance & Primary Metric:** Due to the `2.77:1` class imbalance, models were selected using **PR-AUC (`average_precision`)** rather than accuracy, using `class_weight='balanced'` (and in-pipeline `SMOTE` for KNN).
+- **Training-Only Calibration:** Because `class_weight='balanced'` inflated uncalibrated mean predictions to `41.58%`, `CalibratedClassifierCV(cv=5, method='sigmoid')` was fitted strictly on `X_train`/`y_train`, aligning predicted probabilities with empirical rates while preserving uncalibrated L1 coefficients for interpretation.
+- **Out-of-Fold Threshold & Risk Tiers:** Threshold `0.3036` was selected via `cross_val_predict` on training folds (`Recall >= 75%` maximizing $F_1$). Risk tiers (`Low < 0.0809`, `Medium 0.0809–0.3036`, `High >= 0.3036`) derive strictly from training probabilities.
 
 ---
 
 ## Interactive Dashboard
 
-The interactive Plotly/Dash decision dashboard (`dashboard/app.py`, split cleanly with `dashboard/components.py` and `dashboard/callbacks.py`) visualizes portfolio churn drivers and surfaces prioritized retention targets.
+![Executive Churn Dashboard](docs/dashboard_screenshot.png)
 
-### 1. Out-of-Fold Scoring Pipeline (`src/score_all.py`)
-To ensure no customer on the watchlist is scored by a model trained on their own record, `src/score_all.py` clones the tuned & calibrated champion pipeline (`CalibratedClassifierCV` wrapping L1 Logistic Regression) and executes 5-fold Stratified `cross_val_predict(..., method="predict_proba")` (`random_state=42`) across all **7,043** cleaned accounts:
-- **Regenerate Scored Customer Table** (saved to gitignored `data/processed/scored_customers.csv`):
-  ```powershell
-  .\.venv\Scripts\python.exe -m src.score_all
-  ```
-- **Risk Tier Assignment**: Uses the exact training-derived cutoffs documented in `src/predict.py` (`Low Risk` $< 0.0809$, `Medium Risk` $[0.0809, 0.3036)$, `High Risk` $\ge 0.3036$).
-- **All-Customer Out-of-Fold Diagnostics** (model validation across all 7,043 accounts):
-  - **Mean OOF Predicted Probability**: **26.55%** (vs. **26.54%** observed churn rate)
-  - **OOF Brier Score**: **0.1357** (Brier Skill Score: **+30.40%** vs. 0.1949 baseline; ECE: **1.30%**)
-  - **OOF ROC-AUC**: **0.8450** | **OOF PR-AUC**: **0.6530**
-  - **Active-Only Retention Scope (`Churn = No`, $N=5,174$)**: **1,240 active customers** above threshold (`>= 0.3036`) | **Active Expected Monthly Revenue at Risk**: **\$68,848.97** (vs. **2,676** accounts / **\$139,314.04** when including the 1,869 already-churned accounts).
+The dashboard (`dashboard/app.py`) reads only pre-computed out-of-fold predictions from `data/processed/scored_customers.csv` (regenerated via `.\.venv\Scripts\python.exe -m src.score_all`; gitignored because it contains customer-level records). Zero model training or fitting occurs in callbacks.
 
-### 2. Running & Verifying the Dashboard
-The dashboard reads strictly from `data/processed/scored_customers.csv` and performs zero runtime model training or fitting.
-```powershell
-# Launch the interactive Dash app (serves on http://127.0.0.1:8050/)
-.\.venv\Scripts\python.exe dashboard/app.py
-
-# Run data integrity and dashboard callback tests
-.\.venv\Scripts\python.exe -m pytest -v tests/test_dashboard_data.py
-```
-
-### 3. Dashboard Features & Analytical Caveats
-- **Active Customers Only Switch (ON by default)**: 1,869 of the 7,043 accounts already churned (`Churn = Yes`) and cannot be retained. Probabilities for already-churned customers are used only to validate the model; the retention watchlist and actionable KPIs target **active customers (`Churn = No`)** by default (**1,240** flagged active customers, **\$68,848.97** Expected Monthly Revenue at Risk).
-- **Historical Descriptive Charts**: Segment, subscription, and tenure charts retain all 7,043 accounts and are labeled as historical to reflect full-cohort churn patterns accurately.
-- **Important Metric & Time Caveats**:
-  - **Monthly Revenue at Risk (Not Lifetime Value)**: The IBM Telco `Churn` target indicates customers who *left within the last month*, and the dataset contains no contract renewal dates or lifetime span predictions. Expected Monthly Revenue at Risk therefore measures one-month recurring billing exposure, not multi-year Customer Lifetime Value (LTV) loss.
-  - **Churn Rate by Tenure (Months), Not Calendar Time**: Because the source data contains no calendar dates, lifecycle attrition is charted across tenure buckets (`0-12 months`, `13-24 months`, `25-48 months`, `49-72 months`) representing months since customer signup.
-- **Interactive Segmentation & Prioritized Watchlist**:
-  - Selectable dropdowns for customer segments (`family_type`, `SeniorCitizen`, `Partner`, `Dependents`, `gender`) and subscription/billing dimensions (`Contract`, `InternetService`, `PaymentMethod`) showing historical churn rates and customer counts in hover tooltips.
-  - Sortable, filterable, paginated `DataTable` with Risk Tier dropdown, Contract dropdown, minimum probability slider, **Prioritize / Sort By** (`Expected Monthly Risk ($ = Prob x Charge)` or `Churn Probability`), **Top N Customers** selector (`Top 50`, `Top 100`, `Top 250`, `All Matching`), and **Download Filtered CSV** export.
-- **Local Screenshot Capture Note**: Headless browser screenshot rendering could not execute inside the sandboxed automation environment. To capture and save `docs/dashboard_screenshot.png` locally, run `.\.venv\Scripts\python.exe dashboard/app.py`, open `http://127.0.0.1:8050/` in your browser, save a full-page screenshot to `docs/dashboard_screenshot.png`, and embed it here with `![Dashboard Screenshot](docs/dashboard_screenshot.png)`.
+- **All-Customer OOF Validation (`N=7,043`):** Mean OOF probability **26.55%** (vs. **26.54%** observed), OOF Brier **0.1357** (`+30.40%` BSS), OOF ECE **1.30%**, OOF ROC-AUC **0.8450**, OOF PR-AUC **0.6530**.
+- **Active-Only Retention Scope (`Churn = No`, Default Switch ON):** Out of **5,174** active customers, **1,240** (`23.97%`) score above `0.3036`, representing **`$68,848.97`** Expected Monthly Revenue at Risk across all active accounts (**`$46,556.99`** among the `1,240` flagged active accounts; **`$6,677.48`** in the Top 100 prioritized watchlist). *Probabilities for already-churned customers are used only to validate the model; the retention list targets active customers.*
+- **Watchlist Controls:** Includes an **Active customers only (`Churn = No`)** switch, historical segment/subscription/tenure charts, Risk Tier & Contract filters, minimum probability slider, **Prioritize / Sort By** (`Expected Monthly Risk ($)` or `Churn Probability`), **Top N Customers** selector, and **Download Filtered CSV**.
 
 ---
 
-## License
-This project is licensed under the MIT License - see the [LICENSE](LICENSE) file for details.
+## Reproducibility & Testing
 
+- **Deterministic Execution:** `RANDOM_STATE = 42` in [src/config.py](src/config.py) governs the 80/20 stratified split, 5-fold `StratifiedKFold`, hyperparameter search, OOF scoring, and 2,000-iteration bootstrap resampling.
+- **Pinned Dependencies:** Package versions in [requirements.txt](requirements.txt) (including `dash==4.5.0`, `plotly==7.1.0`, `dash-bootstrap-components==2.0.4`) are pinned/bounded for reproducible installs.
+- **Clean-Environment Verification:** Verified by building a fresh temporary virtual environment from `requirements.txt` and executing `python -m src.score_all` and `pytest -v tests/test_dashboard_data.py` end-to-end.
+
+---
+
+## Optional Extension Status (Phase 7)
+
+The optional Phase 7 extension (**MLflow experiment tracking/model registry** and **FastAPI prediction endpoint `POST /predict`, `GET /health`** in `api/`) is **not implemented yet** (`api/` currently contains `.gitkeep` only). Dependencies (`mlflow`, `fastapi`, `uvicorn`, `pydantic`) are pre-listed in `requirements.txt` for Phase 7.
+
+---
+
+## License & Credits
+
+- **License:** MIT License (code and documentation in this repository).
+- **Dataset Credit:** Public **IBM Telco Customer Churn** sample dataset (originally published via IBM Watson Analytics sample datasets).
