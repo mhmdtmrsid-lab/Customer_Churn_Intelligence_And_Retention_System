@@ -66,10 +66,14 @@ churn-intelligence/
 │   ├── preprocessing.py               # Leak-free cleaning & transformation pipelines
 │   ├── train.py                        # Model training & hyperparameter search
 │   ├── evaluate.py                     # Performance evaluation & ROC/PR curves
-│   └── predict.py                      # Batch/single inference module
+│   ├── predict.py                      # Batch/single inference module
+│   └── score_all.py                    # Leak-free OOF scoring pipeline for all 7,043 accounts
 ├── dashboard/
 │   ├── app.py                          # Plotly/Dash interactive application
-│   └── assets/                         # Dashboard styling & UI components
+│   ├── components.py                   # KPI cards, Plotly charts & DataTable layout
+│   └── callbacks.py                    # Interactive chart & table filter callbacks
+├── tests/
+│   └── test_dashboard_data.py          # Scored table & dashboard verification suite
 ├── models/                             # Serialized models & metadata (.joblib)
 ├── reports/
 │   ├── figures/                        # Generated evaluation & EDA charts
@@ -107,7 +111,7 @@ churn-intelligence/
 - [x] **Phase 2: Data Cleaning & Exploratory Data Analysis** - Modular cleaning pipeline in `src/preprocessing.py`, 5 documented data decisions (imputing 11 TotalCharges blanks to 0.0 for tenure=0, category standardization), executed Jupyter EDA notebook, and 9 publication-quality figures in `reports/figures/`.
 - [x] **Phase 3: Classification Modeling & Hyperparameter Optimization** - Leak-free `ColumnTransformer` inside scikit-learn/imblearn pipelines, 4 tuned models (Logistic Regression, KNN with SMOTE, Decision Tree, SVM) optimizing for PR-AUC via 5-fold Stratified CV, held-out test evaluation, and model persistence to `models/best_churn_model.joblib`.
 - [x] **Phase 4: Comprehensive Model Evaluation & Benchmarking** - Written model justification and odds-ratio interpretation ([reports/model_justification_and_interpretation.md](reports/model_justification_and_interpretation.md)), probability calibration audit (Brier score: 0.1380, BSS: 29.23%, ECE: 2.18%), and 2,000-resample non-parametric bootstrap 95% confidence intervals for Test PR-AUC and ROC-AUC.
-- [ ] **Phase 5: Interactive Executive Dashboard** - Production Plotly/Dash app with KPIs, churn breakdown, historical trendlines, and high-risk customer table.
+- [x] **Phase 5: Interactive Executive Dashboard** - Production Plotly/Dash app (`dashboard/app.py`) reading leak-free out-of-fold calibrated scores (`src/score_all.py`), with KPI row, segment & subscription breakdowns, churn rate by tenure (months), filterable/exportable high-risk customer table, and verification tests (`tests/test_dashboard_data.py`).
 - [ ] **Phase 6: Final Business Strategy Report & Presentation** - Executive report with retention ROI calculations and non-technical business recommendations.
 - [ ] **Phase 7: Optional Production Extension** - MLflow model registry and FastAPI endpoint with Pydantic validation.
 
@@ -258,6 +262,46 @@ python -m src.data_loader
 # 2. Execute all 8 diagnostic SQL queries with formatted executive reports
 python scripts/run_sql_analysis.py
 ```
+
+---
+
+## Interactive Dashboard
+
+The interactive Plotly/Dash decision dashboard (`dashboard/app.py`, split cleanly with `dashboard/components.py` and `dashboard/callbacks.py`) visualizes portfolio churn drivers and surfaces prioritized retention targets.
+
+### 1. Out-of-Fold Scoring Pipeline (`src/score_all.py`)
+To ensure no customer on the watchlist is scored by a model trained on their own record, `src/score_all.py` clones the tuned & calibrated champion pipeline (`CalibratedClassifierCV` wrapping L1 Logistic Regression) and executes 5-fold Stratified `cross_val_predict(..., method="predict_proba")` (`random_state=42`) across all **7,043** cleaned accounts:
+- **Regenerate Scored Customer Table** (saved to gitignored `data/processed/scored_customers.csv`):
+  ```powershell
+  .\.venv\Scripts\python.exe -m src.score_all
+  ```
+- **Risk Tier Assignment**: Uses the exact training-derived cutoffs documented in `src/predict.py` (`Low Risk` $< 0.0809$, `Medium Risk` $[0.0809, 0.3036)$, `High Risk` $\ge 0.3036$).
+- **All-Customer Out-of-Fold Diagnostics** (model validation across all 7,043 accounts):
+  - **Mean OOF Predicted Probability**: **26.55%** (vs. **26.54%** observed churn rate)
+  - **OOF Brier Score**: **0.1357** (Brier Skill Score: **+30.40%** vs. 0.1949 baseline; ECE: **1.30%**)
+  - **OOF ROC-AUC**: **0.8450** | **OOF PR-AUC**: **0.6530**
+  - **Active-Only Retention Scope (`Churn = No`, $N=5,174$)**: **1,240 active customers** above threshold (`>= 0.3036`) | **Active Expected Monthly Revenue at Risk**: **\$68,848.97** (vs. **2,676** accounts / **\$139,314.04** when including the 1,869 already-churned accounts).
+
+### 2. Running & Verifying the Dashboard
+The dashboard reads strictly from `data/processed/scored_customers.csv` and performs zero runtime model training or fitting.
+```powershell
+# Launch the interactive Dash app (serves on http://127.0.0.1:8050/)
+.\.venv\Scripts\python.exe dashboard/app.py
+
+# Run data integrity and dashboard callback tests
+.\.venv\Scripts\python.exe -m pytest -v tests/test_dashboard_data.py
+```
+
+### 3. Dashboard Features & Analytical Caveats
+- **Active Customers Only Switch (ON by default)**: 1,869 of the 7,043 accounts already churned (`Churn = Yes`) and cannot be retained. Probabilities for already-churned customers are used only to validate the model; the retention watchlist and actionable KPIs target **active customers (`Churn = No`)** by default (**1,240** flagged active customers, **\$68,848.97** Expected Monthly Revenue at Risk).
+- **Historical Descriptive Charts**: Segment, subscription, and tenure charts retain all 7,043 accounts and are labeled as historical to reflect full-cohort churn patterns accurately.
+- **Important Metric & Time Caveats**:
+  - **Monthly Revenue at Risk (Not Lifetime Value)**: The IBM Telco `Churn` target indicates customers who *left within the last month*, and the dataset contains no contract renewal dates or lifetime span predictions. Expected Monthly Revenue at Risk therefore measures one-month recurring billing exposure, not multi-year Customer Lifetime Value (LTV) loss.
+  - **Churn Rate by Tenure (Months), Not Calendar Time**: Because the source data contains no calendar dates, lifecycle attrition is charted across tenure buckets (`0-12 months`, `13-24 months`, `25-48 months`, `49-72 months`) representing months since customer signup.
+- **Interactive Segmentation & Prioritized Watchlist**:
+  - Selectable dropdowns for customer segments (`family_type`, `SeniorCitizen`, `Partner`, `Dependents`, `gender`) and subscription/billing dimensions (`Contract`, `InternetService`, `PaymentMethod`) showing historical churn rates and customer counts in hover tooltips.
+  - Sortable, filterable, paginated `DataTable` with Risk Tier dropdown, Contract dropdown, minimum probability slider, **Prioritize / Sort By** (`Expected Monthly Risk ($ = Prob x Charge)` or `Churn Probability`), **Top N Customers** selector (`Top 50`, `Top 100`, `Top 250`, `All Matching`), and **Download Filtered CSV** export.
+- **Local Screenshot Capture Note**: Headless browser screenshot rendering could not execute inside the sandboxed automation environment. To capture and save `docs/dashboard_screenshot.png` locally, run `.\.venv\Scripts\python.exe dashboard/app.py`, open `http://127.0.0.1:8050/` in your browser, save a full-page screenshot to `docs/dashboard_screenshot.png`, and embed it here with `![Dashboard Screenshot](docs/dashboard_screenshot.png)`.
 
 ---
 
