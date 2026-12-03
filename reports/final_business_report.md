@@ -21,7 +21,7 @@ Subscription attrition is eroding recurring billing: in the analyzed one-month s
 - Across the **5,174** currently retained ("active") accounts in the demonstration watchlist, **1,240 active customers (23.97%)** score above the **0.3036** intervention threshold, representing **`$46,556.99`** in high-risk monthly recurring exposure (and **`$68,848.97`** across all active accounts).
 
 ### Core Recommendation
-Transition from blanket retention discounts to **targeted A/B-tested interventions** prioritized by expected one-month revenue at risk (`Churn Probability × Monthly Charges`), starting with the **Top 100 active high-risk accounts** (`$6,677.48` monthly exposure) and testing contract upgrades, auto-pay enrollment, and first-year Fiber Optic technical support onboarding.
+Transition from blanket retention discounts to **targeted A/B-tested interventions** prioritized by expected one-month revenue at risk (`Churn Probability × Monthly Charges`), starting with an illustrative triage of the **Top 100 active high-risk accounts** (`$6,677.48` historical-snapshot monthly exposure; `1.9%` of active accounts) and testing contract upgrades, auto-pay enrollment, and first-year Fiber Optic technical support onboarding.
 
 ---
 
@@ -131,7 +131,7 @@ Using an operating alert threshold of **`0.3036`** (chosen strictly on training 
 - **Model-Guided Outreach:** At threshold `0.3036`, the model flags **538 accounts (38.2% of the base)** while capturing **75.67% of churners**—cutting outreach workload nearly in half while doubling hit precision to **52.60%** (`F1 = 0.6206`, `Accuracy = 75.44%`). Across all thresholds, `PR-AUC = 0.6354` (**about 2.4x lift** over the `0.2654` baseline) and `ROC-AUC = 0.8420`.
 
 ### Understanding the Threshold Trade-Off
-The `0.3036` threshold balances two opposing costs: missing a leaving customer loses recurring monthly billing, while flagging a loyal customer spends outreach time or a small retention offer. If retention team capacity shrinks, raising the threshold reduces false alarms at the expense of catching fewer churners; if retention incentives are inexpensive, lowering the threshold captures more churners with more false alarms.
+The `0.3036` operating threshold follows from a business rule (**target Recall >= 75%** on training out-of-fold predictions) balancing two opposing costs: missing a leaving customer loses recurring monthly billing, while flagging a loyal customer spends outreach time or a small retention offer. This threshold is **not fixed permanently**—it should be revisited if campaign costs, incentive budgets, or Customer Success staffing capacity change. Raising the threshold reduces false alarms at the expense of catching fewer churners; lowering it captures more churners with more false alarms.
 
 ![Model Confusion Matrices](figures/confusion_matrices.png)
 ![Probability Calibration Curve](figures/calibration_curve.png)
@@ -146,19 +146,21 @@ The `0.3036` threshold balances two opposing costs: missing a leaving customer l
 
 1. **Month-to-Month Contract Migration Pilot**
    - *Supporting Association:* Month-to-month customers churned at **42.71%** vs. **11.27%** on one-year contracts (`88.6%` of total company churn).
-   - *Action & A/B Test:* Target active high-risk month-to-month customers (prioritized by `Churn Probability × Monthly Charges`) with an A/B test comparing a **one-year lock-in incentive** (e.g., first-month partial credit or bundled loyalty perk) against a control group to evaluate whether contract migration is associated with lower churn in a controlled trial.
+   - *Action & A/B Test:* Target eligible active high-risk month-to-month customers (prioritized by `Churn Probability × Monthly Charges`) with a randomized controlled trial comparing a **one-year lock-in offer** (e.g., first-month partial credit or bundled loyalty perk) against a no-offer control holdout to measure the **incremental retention effect of the offer**.
 
 2. **First-Year Fiber Optic Onboarding & TechSupport Trial**
    - *Supporting Association:* First-year subscribers (`0–12 months`) churned at **47.44%**, and Fiber Optic subscribers without TechSupport churned at **49.37%** (vs. **22.63%** with TechSupport).
-   - *Action & A/B Test:* For newly acquired Fiber Optic customers without TechSupport, run an A/B test offering **complimentary 90-day TechSupport & guided setup check-ins** vs. standard onboarding, tracking both 90-day churn and net margin after support staffing costs.
+   - *Action & A/B Test:* For newly acquired Fiber Optic customers without TechSupport, run a randomized trial offering **complimentary 90-day TechSupport & guided setup check-ins** vs. standard onboarding to measure the **incremental retention effect and net margin impact of the complimentary support offer**.
 
 3. **Electronic Check Auto-Pay Conversion Campaign**
    - *Supporting Association:* Electronic Check users with Paperless Billing churned at **49.77%**, compared with **15.24%–16.71%** for automatic credit card and bank transfers.
-   - *Action & A/B Test:* Test a modest statement credit (e.g., one-time `$5–$10` credit after enrolling in automatic bank transfer or credit card billing) against a control group of Electronic Check accounts to verify whether eliminating manual monthly checkout friction lowers attrition.
+   - *Action & A/B Test:* Run a randomized trial offering a modest statement credit (e.g., one-time `$5–$10` credit after enrolling in automatic bank transfer or credit card billing) against a control group of Electronic Check accounts to measure the **incremental retention effect of the auto-pay enrollment incentive**.
 
-4. **Top-Exposure Watchlist Triage (Focus on Active High-Risk Accounts)**
-   - *Supporting Association:* Across all **5,174** active accounts in out-of-fold validation, **1,240** exceed the `0.3036` threshold, accounting for **`$46,556.99`** in high-risk monthly exposure (`$68,848.97` across all `5,174` active accounts). Focusing on the **Top 100** accounts ranked by `Churn Probability × Monthly Charges` targets **`$6,677.48`** of monthly exposure with less than 2% of the customer base.
-   - *Action:* Route the Top 100 active accounts weekly to Customer Success managers for tailored outreach before their next billing cycle.
+### Operating Model (Illustrative)
+To demonstrate how retention teams can prioritize outreach without blanket discounting, the figures below are **illustrative outputs computed from out-of-fold model scores on the historical snapshot** (not observed associations):
+- Across the **5,174** active accounts (`Churn = No`) in the historical snapshot, **1,240** (`23.97%` of active accounts) score at or above the `0.3036` threshold, representing **`$46,556.99`** in illustrative one-month recurring billing exposure (`$68,848.97` across all `5,174` active accounts).
+- Focusing weekly outreach on the **Top 100** active accounts ranked by `Churn Probability × Monthly Charges` targets **`$6,677.48`** of illustrative monthly exposure while contacting only **`1.9%` of the `5,174` active accounts** (**`1.4%` of all `7,043` accounts**).
+- *Operational Workflow:* Route the Top 100 active accounts weekly to Customer Success managers as a prioritized outreach queue prior to each billing cycle.
 
 ---
 
@@ -208,6 +210,9 @@ Retention managers can explore risk interactively using the Plotly/Dash dashboar
 6. **Held-Out Test Uncertainty:** Our test split contains `1,409` accounts with `374` churners. Via 2,000 bootstrap resamples, Test PR-AUC has a **95% CI of `[0.5852, 0.6899]`** and Test ROC-AUC has a **95% CI of `[0.8214, 0.8641]`**.
 7. **Training-Only Probability Calibration:** `CalibratedClassifierCV(cv=5, method='sigmoid')` was fitted strictly on training data (`5,634` customers) to correct probability inflation caused by `class_weight='balanced'` without leaking test labels. Ongoing calibration monitoring is required if base churn rates shift.
 8. **Monthly Revenue at Risk Is One-Month Exposure, Not Lifetime Value:** Because `Churn` represents departure within one month and no survival horizon is modeled, `MonthlyCharges × P(Churn)` reflects **single-month recurring revenue exposure**, not Customer Lifetime Value (LTV) loss.
+9. **Fairness and sensitive attributes:** The current model includes demographic attributes (`gender`, `SeniorCitizen`, `Partner`, and `Dependents`). Retention actions, discounts, or outreach prioritization **must not be applied differently by protected attributes without formal legal and ethical review**. On the held-out test set (`1,409` customers at threshold `0.3036`), subgroup audit metrics ([report_numbers.json](report_numbers.json)) show:
+   - **By `gender`:** **Female** (`N=687`, `28.09%` churn): `38.14%` flagged, `75.13%` recall, `55.34%` precision vs. **Male** (`N=722`, `25.07%` churn): `38.23%` flagged, `76.24%` recall, `50.00%` precision. Flagged rate (`0.09` percentage-point difference) and recall (`1.11` pp difference) are **not materially different**; the `5.34` pp precision difference tracks the `3.02` pp baseline churn difference in the test split.
+   - **By `SeniorCitizen`:** **SeniorCitizen = Yes** (`N=222`, `44.14%` churn): **`66.22%` flagged**, **`90.82%` recall**, **`60.54%` precision** vs. **SeniorCitizen = No** (`N=1,187`, `23.25%` churn): **`32.94%` flagged**, **`70.29%` recall**, **`49.62%` precision**. **These gaps are material:** senior citizens are flagged at double the rate (`+33.28` pp) with `+20.53` pp higher recall, driven by both higher observed churn in that cohort and the positive `SeniorCitizen_Yes` coefficient. Before deploying financial incentives based on model scores, leadership should conduct legal/ethical review and test removing demographic features from training inputs.
 
 ---
 
