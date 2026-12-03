@@ -135,7 +135,7 @@ Prerequisites: **Python 3.10+** (verified on Python `3.11.7`) and **Git**.
 
 ```powershell
 # 1. Clone the repository and enter the project folder
-git clone <TO FILL BY TEAM: GitHub repository URL>
+git clone https://github.com/mhmdtmrsid-lab/Customer_Churn_Intelligence_And_Retention_System.git
 cd "Customer Churn Intelligence & Retention System"
 
 # 2. Create and activate an isolated virtual environment (Windows PowerShell)
@@ -241,7 +241,12 @@ The optional Phase 7 extension (**MLflow experiment tracking/model registry** an
 
 ## License & Credits
 
-- **Team / Authors:** `TO FILL BY TEAM: Add team member names and roles`
-- **GitHub Repository:** `TO FILL BY TEAM: Add GitHub repository URL`
-- **License:** `TO FILL BY TEAM: Confirm license choice (MIT License is suggested; the team must confirm before publishing)`
+- **Team / Authors:** `1- Mohamed Tamer Saied Nabhan
+                       2- Abdallah Ahmed Abdelsalam
+                       3- Basmala Magdy Elsayed
+                       4- Mariam Hassan Abdelazez
+                       5- Mostafa Medhat Mahmoud 
+                       6- Bothina Ahmed Salah`
+- **GitHub Repository:** `https://github.com/mhmdtmrsid-lab/Customer_Churn_Intelligence_And_Retention_System.git`
+
 - **Dataset Credit:** Public **IBM Telco Customer Churn** sample dataset (originally published via IBM Watson Analytics sample datasets).
