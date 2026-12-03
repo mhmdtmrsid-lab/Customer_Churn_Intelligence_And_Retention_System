@@ -58,7 +58,7 @@ def create_app() -> Tuple[Dash, pd.DataFrame, float]:
         title="Customer Churn Intelligence & Retention Dashboard",
     )
     app.layout = build_layout(df, decision_threshold=decision_threshold)
-    register_callbacks(app, df)
+    register_callbacks(app, df, decision_threshold=decision_threshold)
     return app, df, decision_threshold
 
 

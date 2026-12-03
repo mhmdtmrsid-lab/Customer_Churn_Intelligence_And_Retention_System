@@ -10,6 +10,7 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 import dash_bootstrap_components as dbc
+import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
 from dash import dash_table, dcc, html
@@ -54,6 +55,7 @@ SUBSCRIPTION_OPTIONS = [
 TABLE_DISPLAY_COLUMNS = [
     "customerID",
     "churn_probability",
+    "expected_monthly_risk",
     "risk_tier",
     "Contract",
     "tenure",
@@ -63,19 +65,42 @@ TABLE_DISPLAY_COLUMNS = [
 ]
 
 
-def compute_kpis(df: pd.DataFrame, decision_threshold: float) -> Dict[str, Any]:
-    """Compute top-level portfolio KPIs from the scored customer DataFrame."""
+def compute_kpis(
+    df: pd.DataFrame,
+    decision_threshold: float,
+    active_only: bool = True,
+) -> Dict[str, Any]:
+    """Compute portfolio KPIs; retention KPIs default to active customers (Churn = No).
+
+    Args:
+        df: Full scored customer DataFrame.
+        decision_threshold: Training-derived probability cutoff for High Risk.
+        active_only: If True, compute flagged count and Expected Monthly Revenue at Risk
+            strictly over active customers (actual_churn == 0). Historical churn KPIs
+            always reflect the full dataset.
+
+    Returns:
+        Dict[str, Any]: Portfolio and retention-target KPI metrics.
+    """
     total_customers = int(len(df))
     churned_count = int(df["actual_churn"].sum())
     overall_churn_rate = float(df["actual_churn"].mean()) if total_customers > 0 else 0.0
-    above_threshold_count = int((df["churn_probability"] >= decision_threshold).sum())
+    active_customers = int((df["actual_churn"] == 0).sum())
+
+    scope_df = df[df["actual_churn"] == 0] if active_only else df
+    scope_customers = int(len(scope_df))
+    above_threshold_count = int((scope_df["churn_probability"] >= decision_threshold).sum())
     expected_monthly_rev_risk = float(
-        (df["MonthlyCharges"] * df["churn_probability"]).sum()
+        (scope_df["MonthlyCharges"] * scope_df["churn_probability"]).sum()
     )
+
     return {
         "total_customers": total_customers,
         "churned_count": churned_count,
         "overall_churn_rate": overall_churn_rate,
+        "active_customers": active_customers,
+        "active_only": bool(active_only),
+        "scope_customers": scope_customers,
         "above_threshold_count": above_threshold_count,
         "expected_monthly_rev_risk": expected_monthly_rev_risk,
     }
@@ -138,42 +163,53 @@ def _make_kpi_card(
 
 
 def build_kpi_row(kpis: Dict[str, Any], decision_threshold: float) -> dbc.Row:
-    """Build the 5-card KPI summary row."""
-    pct_above = (
-        kpis["above_threshold_count"] / kpis["total_customers"]
-        if kpis["total_customers"] > 0
+    """Build the 5-card KPI summary row reflecting the active-only switch."""
+    pct_flagged = (
+        kpis["above_threshold_count"] / kpis["scope_customers"]
+        if kpis["scope_customers"] > 0
         else 0.0
     )
+    if kpis["active_only"]:
+        flagged_title = f"Active Flagged (>= {decision_threshold:.4f})"
+        flagged_sub = f"{pct_flagged:.1%} of {kpis['active_customers']:,} active accounts"
+        mrr_title = "Active Expected Monthly Rev at Risk"
+        mrr_sub = "Active accounts only (Churn=No) — monthly, not LTV"
+    else:
+        flagged_title = f"All Flagged (>= {decision_threshold:.4f})"
+        flagged_sub = f"{pct_flagged:.1%} of all {kpis['total_customers']:,} accounts (incl. churned)"
+        mrr_title = "Expected Monthly Revenue at Risk (All)"
+        mrr_sub = "Includes 1,869 already-churned accounts — monthly, not LTV"
+
     return dbc.Row(
         [
             _make_kpi_card(
-                title="Overall Churn Rate",
+                title="Historical Churn Rate",
                 value=f"{kpis['overall_churn_rate']:.2%}",
-                subtitle="Observed attrition in last month",
+                subtitle="Observed attrition in last month (all 7,043)",
                 accent_color=PALETTE["coral"],
             ),
             _make_kpi_card(
                 title="Total Customers",
                 value=f"{kpis['total_customers']:,}",
-                subtitle="Full scored customer base",
+                subtitle=f"{kpis['active_customers']:,} active | {kpis['churned_count']:,} churned",
                 accent_color=PALETTE["navy"],
             ),
             _make_kpi_card(
-                title="Churned Customers",
+                title="Historical Churned Count",
                 value=f"{kpis['churned_count']:,}",
-                subtitle="Accounts lost in snapshot",
+                subtitle="Already left (used for model validation)",
                 accent_color=PALETTE["amber"],
             ),
             _make_kpi_card(
-                title=f"Above Threshold (>= {decision_threshold:.4f})",
+                title=flagged_title,
                 value=f"{kpis['above_threshold_count']:,}",
-                subtitle=f"{pct_above:.1%} of base flagged High Risk",
+                subtitle=flagged_sub,
                 accent_color=PALETTE["blue"],
             ),
             _make_kpi_card(
-                title="Expected Monthly Revenue at Risk",
+                title=mrr_title,
                 value=f"${kpis['expected_monthly_rev_risk']:,.0f}",
-                subtitle="Sum(MonthlyCharges x OOF prob) — monthly, not LTV",
+                subtitle=mrr_sub,
                 accent_color=PALETTE["coral"],
             ),
         ],
@@ -187,7 +223,7 @@ def build_category_churn_figure(
     title: str,
     order: List[str] | None = None,
 ) -> go.Figure:
-    """Create a horizontal or vertical bar chart of churn rate (%) with counts in hover."""
+    """Create a historical churn bar chart (%) across all customers with counts in hover."""
     grouped = (
         df.groupby(group_col, observed=False)
         .agg(
@@ -232,7 +268,7 @@ def build_category_churn_figure(
                 ].values,
                 hovertemplate=(
                     "<b>%{x}</b><br>"
-                    "Churn Rate: <b>%{y:.2f}%</b><br>"
+                    "Historical Churn Rate: <b>%{y:.2f}%</b><br>"
                     "Total Customers: %{customdata[0]:,}<br>"
                     "Churned Customers: %{customdata[1]:,}<br>"
                     "Avg Monthly Charge: $%{customdata[2]:.2f}"
@@ -246,7 +282,7 @@ def build_category_churn_figure(
         y=overall_rate_pct,
         line_dash="dash",
         line_color=PALETTE["slate"],
-        annotation_text=f"Avg ({overall_rate_pct:.1f}%)",
+        annotation_text=f"Historical Avg ({overall_rate_pct:.1f}%)",
         annotation_position="top right",
         annotation_font_size=11,
     )
@@ -254,7 +290,7 @@ def build_category_churn_figure(
     max_y = max(grouped["churn_rate_pct"].max() * 1.25, 35.0)
     fig.update_layout(
         title={"text": title, "font": {"size": 15, "color": PALETTE["text_primary"]}},
-        yaxis_title="Churn Rate (%)",
+        yaxis_title="Historical Churn Rate (%)",
         yaxis={"range": [0, max_y], "gridcolor": "#f1f5f9"},
         xaxis={"tickangle": 0 if len(grouped) <= 4 else -15},
         plot_bgcolor="white",
@@ -267,7 +303,7 @@ def build_category_churn_figure(
 
 
 def build_tenure_bucket_figure(df: pd.DataFrame) -> go.Figure:
-    """Create the 'Churn rate by tenure (months)' chart over ordered tenure buckets."""
+    """Create the historical 'Churn rate by tenure (months)' chart over all customers."""
     grouped = (
         df.groupby("tenure_bucket", observed=False)
         .agg(
@@ -290,7 +326,7 @@ def build_tenure_bucket_figure(df: pd.DataFrame) -> go.Figure:
         go.Bar(
             x=grouped["tenure_bucket"].astype(str),
             y=grouped["churn_rate_pct"],
-            name="Observed Churn Rate (%)",
+            name="Historical Observed Churn (%)",
             marker_color=PALETTE["blue"],
             opacity=0.88,
             text=[
@@ -306,7 +342,7 @@ def build_tenure_bucket_figure(df: pd.DataFrame) -> go.Figure:
             ].values,
             hovertemplate=(
                 "<b>%{x}</b><br>"
-                "Observed Churn Rate: <b>%{y:.2f}%</b><br>"
+                "Historical Churn Rate: <b>%{y:.2f}%</b><br>"
                 "Mean OOF Predicted Risk: %{customdata[2]:.2f}%<br>"
                 "Total Customers: %{customdata[0]:,}<br>"
                 "Churned Customers: %{customdata[1]:,}"
@@ -330,7 +366,7 @@ def build_tenure_bucket_figure(df: pd.DataFrame) -> go.Figure:
     max_y = max(grouped["churn_rate_pct"].max() * 1.25, 55.0)
     fig.update_layout(
         title={
-            "text": "Churn rate by tenure (months)",
+            "text": "Churn rate by tenure (months) — Historical (All 7,043 Customers)",
             "font": {"size": 15, "color": PALETTE["text_primary"]},
         },
         yaxis_title="Rate (%)",
@@ -347,22 +383,21 @@ def build_tenure_bucket_figure(df: pd.DataFrame) -> go.Figure:
 
 
 def build_risk_tier_summary_figure(df: pd.DataFrame) -> go.Figure:
-    """Create a horizontal portfolio summary showing customers & MRR by risk tier."""
+    """Create a horizontal historical summary showing customers & observed churn by tier."""
     tier_order = ["High Risk", "Medium Risk", "Low Risk"]
+    df_tmp = df.copy()
+    df_tmp["expected_mrr_risk"] = df_tmp["MonthlyCharges"] * df_tmp["churn_probability"]
+
     grouped = (
-        df.groupby("risk_tier", observed=False)
+        df_tmp.groupby("risk_tier", observed=False)
         .agg(
             customers=("customerID", "count"),
             actual_churned=("actual_churn", "sum"),
             observed_rate=("actual_churn", "mean"),
-            mrr_at_risk=("MonthlyCharges", lambda s: 0.0),  # computed below cleanly
+            expected_mrr_risk=("expected_mrr_risk", "sum"),
         )
         .reset_index()
     )
-    df_tmp = df.copy()
-    df_tmp["expected_mrr_risk"] = df_tmp["MonthlyCharges"] * df_tmp["churn_probability"]
-    mrr_by_tier = df_tmp.groupby("risk_tier")["expected_mrr_risk"].sum().to_dict()
-    grouped["expected_mrr_risk"] = grouped["risk_tier"].map(mrr_by_tier)
     grouped["observed_rate_pct"] = grouped["observed_rate"] * 100.0
 
     cat_type = pd.CategoricalDtype(categories=tier_order, ordered=True)
@@ -395,10 +430,10 @@ def build_risk_tier_summary_figure(df: pd.DataFrame) -> go.Figure:
                 ].values,
                 hovertemplate=(
                     "<b>%{y}</b><br>"
-                    "Customers: %{x:,}<br>"
+                    "All Customers (Historical): %{x:,}<br>"
                     "Observed Churn Rate: %{customdata[1]:.1f}%<br>"
                     "Churned Count: %{customdata[0]:,}<br>"
-                    "Expected Monthly Rev at Risk: $%{customdata[2]:,.0f}"
+                    "Historical OOF Monthly Exposure: $%{customdata[2]:,.0f}"
                     "<extra></extra>"
                 ),
             )
@@ -406,7 +441,7 @@ def build_risk_tier_summary_figure(df: pd.DataFrame) -> go.Figure:
     )
     fig.update_layout(
         title={
-            "text": "Portfolio Breakdown by Training-Derived Risk Tier",
+            "text": "Historical Risk Tier Validation (All 7,043 Customers)",
             "font": {"size": 15, "color": PALETTE["text_primary"]},
         },
         xaxis_title="Customer Count",
@@ -424,7 +459,7 @@ def build_high_risk_table_section(
     df: pd.DataFrame,
     decision_threshold: float,
 ) -> dbc.Card:
-    """Build the interactive filterable/sortable customer risk table card."""
+    """Build the interactive filterable/sortable customer risk watchlist card."""
     contracts = sorted(df["Contract"].unique().tolist())
 
     table_columns = [
@@ -434,6 +469,12 @@ def build_high_risk_table_section(
             "id": "churn_probability",
             "type": "numeric",
             "format": Format(precision=4, scheme=Scheme.fixed),
+        },
+        {
+            "name": "Exp. Monthly Risk",
+            "id": "expected_monthly_risk",
+            "type": "numeric",
+            "format": dash_table.FormatTemplate.money(2),
         },
         {"name": "Risk Tier", "id": "risk_tier", "type": "text"},
         {"name": "Contract", "id": "Contract", "type": "text"},
@@ -456,7 +497,7 @@ def build_high_risk_table_section(
                         dbc.Col(
                             [
                                 html.H5(
-                                    "Customer Risk Watchlist & Action Table",
+                                    "Retention Outreach Watchlist (High-Risk Customers)",
                                     className="mb-0 fw-bold",
                                     style={"color": PALETTE["text_primary"]},
                                 ),
@@ -496,7 +537,7 @@ def build_high_risk_table_section(
                             dbc.Col(
                                 [
                                     html.Label(
-                                        "Risk Tier Filter",
+                                        "Risk Tier",
                                         className="fw-semibold small mb-1",
                                     ),
                                     dcc.Dropdown(
@@ -511,13 +552,13 @@ def build_high_risk_table_section(
                                         clearable=False,
                                     ),
                                 ],
-                                md=4,
+                                md=3,
                                 className="mb-3",
                             ),
                             dbc.Col(
                                 [
                                     html.Label(
-                                        "Contract Type Filter",
+                                        "Contract Type",
                                         className="fw-semibold small mb-1",
                                     ),
                                     dcc.Dropdown(
@@ -528,14 +569,60 @@ def build_high_risk_table_section(
                                         clearable=False,
                                     ),
                                 ],
-                                md=4,
+                                md=2,
+                                className="mb-3",
+                            ),
+                            dbc.Col(
+                                [
+                                    html.Label(
+                                        "Prioritize / Sort By",
+                                        className="fw-semibold small mb-1",
+                                    ),
+                                    dcc.Dropdown(
+                                        id="filter-sort-by",
+                                        options=[
+                                            {
+                                                "label": "Expected Monthly Risk ($ = Prob x Charge)",
+                                                "value": "expected_monthly_risk",
+                                            },
+                                            {
+                                                "label": "Churn Probability (Highest First)",
+                                                "value": "churn_probability",
+                                            },
+                                        ],
+                                        value="expected_monthly_risk",
+                                        clearable=False,
+                                    ),
+                                ],
+                                md=3,
+                                className="mb-3",
+                            ),
+                            dbc.Col(
+                                [
+                                    html.Label(
+                                        "Top N Customers",
+                                        className="fw-semibold small mb-1",
+                                    ),
+                                    dcc.Dropdown(
+                                        id="filter-top-n",
+                                        options=[
+                                            {"label": "Top 50", "value": 50},
+                                            {"label": "Top 100", "value": 100},
+                                            {"label": "Top 250", "value": 250},
+                                            {"label": "All Matching", "value": 0},
+                                        ],
+                                        value=100,
+                                        clearable=False,
+                                    ),
+                                ],
+                                md=2,
                                 className="mb-3",
                             ),
                             dbc.Col(
                                 [
                                     html.Label(
                                         id="min-prob-label",
-                                        children="Minimum Churn Probability: 0.00",
+                                        children="Min Probability: 0.00",
                                         className="fw-semibold small mb-1",
                                     ),
                                     dcc.Slider(
@@ -547,14 +634,13 @@ def build_high_risk_table_section(
                                         marks={
                                             0.0: "0.0",
                                             0.3: "0.30",
-                                            0.5: "0.50",
-                                            0.7: "0.70",
+                                            0.6: "0.60",
                                             0.85: "0.85",
                                         },
                                         tooltip={"placement": "bottom", "always_visible": False},
                                     ),
                                 ],
-                                md=4,
+                                md=2,
                                 className="mb-3",
                             ),
                         ]
@@ -623,33 +709,68 @@ def build_high_risk_table_section(
 
 def build_layout(df: pd.DataFrame, decision_threshold: float) -> dbc.Container:
     """Assemble the complete light-themed responsive Dash layout."""
-    kpis = compute_kpis(df, decision_threshold=decision_threshold)
+    default_kpis = compute_kpis(
+        df, decision_threshold=decision_threshold, active_only=True
+    )
 
     return dbc.Container(
         [
-            # Header
+            # Header + Active-Only Control Switch
             dbc.Row(
-                dbc.Col(
-                    [
-                        html.H2(
-                            "Customer Churn Intelligence & Retention Dashboard",
-                            className="fw-bold mb-1",
-                            style={"color": PALETTE["text_primary"]},
+                [
+                    dbc.Col(
+                        [
+                            html.H2(
+                                "Customer Churn Intelligence & Retention Dashboard",
+                                className="fw-bold mb-1",
+                                style={"color": PALETTE["text_primary"]},
+                            ),
+                            html.P(
+                                "Out-of-fold calibrated risk analytics powered by L1 Logistic Regression "
+                                "(PR-AUC: 0.6530 OOF | ROC-AUC: 0.8450 OOF | ECE: 1.30%)",
+                                className="mb-0",
+                                style={"color": PALETTE["text_muted"], "fontSize": "0.92rem"},
+                            ),
+                        ],
+                        lg=7,
+                        className="py-3",
+                    ),
+                    dbc.Col(
+                        dbc.Card(
+                            dbc.CardBody(
+                                [
+                                    dbc.Switch(
+                                        id="active-only-switch",
+                                        label="Active customers only (Churn = No)",
+                                        value=True,
+                                        className="fw-semibold mb-0",
+                                    ),
+                                    html.Small(
+                                        "Applies to Retention KPIs & Watchlist (charts remain historical across all 7,043)",
+                                        style={"color": PALETTE["text_muted"], "fontSize": "0.75rem"},
+                                    ),
+                                ],
+                                style={"padding": "0.65rem 0.95rem"},
+                            ),
+                            className="shadow-sm my-2",
+                            style={
+                                "backgroundColor": "#eff6ff",
+                                "border": "1px solid #bfdbfe",
+                                "borderRadius": "8px",
+                            },
                         ),
-                        html.P(
-                            "Out-of-fold calibrated risk analytics powered by L1 Logistic Regression "
-                            "(PR-AUC: 0.6530 OOF | ROC-AUC: 0.8450 OOF | ECE: 1.30%)",
-                            className="mb-0",
-                            style={"color": PALETTE["text_muted"], "fontSize": "0.92rem"},
-                        ),
-                    ],
-                    className="py-3",
-                ),
-                className="mb-2 border-bottom",
+                        lg=5,
+                        className="d-flex align-items-center justify-content-lg-end",
+                    ),
+                ],
+                className="mb-2 border-bottom align-items-center",
             ),
-            # Row 1: KPI Row
-            build_kpi_row(kpis, decision_threshold=decision_threshold),
-            # Row 2: Segment Churn & Subscription Churn
+            # Row 1: Dynamic KPI Row
+            html.Div(
+                id="kpi-row-container",
+                children=build_kpi_row(default_kpis, decision_threshold=decision_threshold),
+            ),
+            # Row 2: Segment Churn & Subscription Churn (Historical across all 7,043)
             dbc.Row(
                 [
                     dbc.Col(
@@ -660,7 +781,7 @@ def build_layout(df: pd.DataFrame, decision_threshold: float) -> dbc.Container:
                                         [
                                             dbc.Col(
                                                 html.Label(
-                                                    "Select Customer Segment",
+                                                    "Select Customer Segment (Historical — All 7,043)",
                                                     className="fw-semibold small mb-1",
                                                 ),
                                                 width=12,
@@ -701,7 +822,7 @@ def build_layout(df: pd.DataFrame, decision_threshold: float) -> dbc.Container:
                                         [
                                             dbc.Col(
                                                 html.Label(
-                                                    "Select Subscription / Billing Dimension",
+                                                    "Select Subscription / Billing Dimension (Historical — All 7,043)",
                                                     className="fw-semibold small mb-1",
                                                 ),
                                                 width=12,
@@ -737,7 +858,7 @@ def build_layout(df: pd.DataFrame, decision_threshold: float) -> dbc.Container:
                 ],
                 className="g-3 mb-2",
             ),
-            # Row 3: Churn by Tenure (Months) + Risk Tier Portfolio Distribution
+            # Row 3: Churn by Tenure (Months) + Risk Tier Portfolio Validation
             dbc.Row(
                 [
                     dbc.Col(
@@ -751,7 +872,7 @@ def build_layout(df: pd.DataFrame, decision_threshold: float) -> dbc.Container:
                                     ),
                                     html.Div(
                                         "Note: The dataset contains no calendar dates; tenure is measured in "
-                                        "months since signup, and Churn reflects attrition in the last month.",
+                                        "months since signup, and Churn reflects historical attrition in the last month.",
                                         className="small fst-italic mt-1",
                                         style={"color": PALETTE["text_muted"]},
                                     ),
@@ -802,7 +923,9 @@ def build_layout(df: pd.DataFrame, decision_threshold: float) -> dbc.Container:
             # Footer
             html.Footer(
                 html.P(
-                    "Source: IBM Telco Customer Churn (public sample data). Probabilities are out-of-fold and calibrated.",
+                    "Source: IBM Telco Customer Churn (public sample data). Probabilities are out-of-fold and calibrated. "
+                    "Probabilities for already-churned customers are used only to validate the model; "
+                    "the retention list targets active customers.",
                     className="text-center small py-3 mb-0 border-top",
                     style={"color": PALETTE["text_muted"]},
                 )
