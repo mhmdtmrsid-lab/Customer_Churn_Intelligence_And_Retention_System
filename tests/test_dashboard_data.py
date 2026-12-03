@@ -1,6 +1,5 @@
 """Automated tests for scored customer table integrity and Dash dashboard verification."""
 
-import json
 import sys
 from pathlib import Path
 
@@ -70,40 +69,58 @@ def test_no_duplicate_customer_ids(scored_df: pd.DataFrame) -> None:
     assert scored_df["customerID"].duplicated().sum() == 0
 
 
-def test_kpis_match_cleaned_data(
+def test_kpis_match_cleaned_data_all_and_active_only(
     scored_df: pd.DataFrame, cleaned_df: pd.DataFrame
 ) -> None:
-    """Verify dashboard KPI totals and churn rates match the cleaned dataset."""
+    """Verify both all-customer and active-only KPI calculations match cleaned data."""
     payload = load_best_model(BEST_MODEL_PATH)
     threshold = float(payload["oof_decision_threshold"])
 
-    kpis = compute_kpis(scored_df, decision_threshold=threshold)
-
-    assert kpis["total_customers"] == len(cleaned_df)
-    assert kpis["churned_count"] == int(cleaned_df["churn_value"].sum())
-    assert kpis["overall_churn_rate"] == pytest.approx(
-        float(cleaned_df["churn_value"].mean()), abs=1e-6
-    )
-
-    # High Risk tier must match the decision threshold cutoff
-    high_risk_count = int((scored_df["risk_tier"] == "High Risk").sum())
-    assert kpis["above_threshold_count"] == high_risk_count
-
-    # Expected Monthly Revenue at Risk matches MonthlyCharges * churn_probability
     merged = scored_df.merge(
-        cleaned_df[["customerID", "MonthlyCharges"]],
+        cleaned_df[["customerID", "MonthlyCharges", "churn_value"]],
         on="customerID",
         suffixes=("_scored", "_clean"),
     )
     assert np.allclose(merged["MonthlyCharges_scored"], merged["MonthlyCharges_clean"])
-    expected_mrr = float(
+    assert (merged["actual_churn"] == merged["churn_value"]).all()
+
+    # 1. Default active-only KPIs (Churn = No / churn_value == 0)
+    kpis_active = compute_kpis(scored_df, decision_threshold=threshold, active_only=True)
+    active_subset = merged[merged["churn_value"] == 0]
+
+    assert kpis_active["total_customers"] == len(cleaned_df)
+    assert kpis_active["churned_count"] == int(cleaned_df["churn_value"].sum())
+    assert kpis_active["active_customers"] == len(active_subset)
+    assert kpis_active["overall_churn_rate"] == pytest.approx(
+        float(cleaned_df["churn_value"].mean()), abs=1e-6
+    )
+    assert kpis_active["above_threshold_count"] == int(
+        (active_subset["churn_probability"] >= threshold).sum()
+    )
+    expected_active_mrr = float(
+        (active_subset["MonthlyCharges_clean"] * active_subset["churn_probability"]).sum()
+    )
+    assert kpis_active["expected_monthly_rev_risk"] == pytest.approx(
+        expected_active_mrr, rel=1e-6
+    )
+
+    # 2. All-customers KPIs (when switch is OFF)
+    kpis_all = compute_kpis(scored_df, decision_threshold=threshold, active_only=False)
+    high_risk_all = int((scored_df["risk_tier"] == "High Risk").sum())
+    assert kpis_all["above_threshold_count"] == high_risk_all
+    assert kpis_all["above_threshold_count"] > kpis_active["above_threshold_count"]
+
+    expected_all_mrr = float(
         (merged["MonthlyCharges_clean"] * merged["churn_probability"]).sum()
     )
-    assert kpis["expected_monthly_rev_risk"] == pytest.approx(expected_mrr, rel=1e-6)
+    assert kpis_all["expected_monthly_rev_risk"] == pytest.approx(
+        expected_all_mrr, rel=1e-6
+    )
+    assert kpis_all["expected_monthly_rev_risk"] > kpis_active["expected_monthly_rev_risk"]
 
 
 def test_dashboard_app_routes_and_callbacks() -> None:
-    """Verify Dash app initializes, serves HTTP 200, and callbacks run without error."""
+    """Verify Dash app initializes, serves HTTP 200, and all callbacks run cleanly."""
     app, df, _ = create_app()
     client = app.server.test_client()
 
@@ -114,6 +131,24 @@ def test_dashboard_app_routes_and_callbacks() -> None:
 
     resp_layout = client.get("/_dash-layout")
     assert resp_layout.status_code == 200
+
+    # 0. KPI row toggle callback (Active only ON vs OFF)
+    for active_flag in (True, False):
+        resp_kpi = client.post(
+            "/_dash-update-component",
+            json={
+                "output": "kpi-row-container.children",
+                "outputs": {"id": "kpi-row-container", "property": "children"},
+                "inputs": [
+                    {"id": "active-only-switch", "property": "value", "value": active_flag}
+                ],
+                "changedPropIds": ["active-only-switch.value"],
+                "state": [],
+            },
+        )
+        assert resp_kpi.status_code == 200
+        kpi_resp = resp_kpi.get_json()["response"]["kpi-row-container"]["children"]
+        assert kpi_resp is not None
 
     # 1. Segment chart callback across all dropdown options via /_dash-update-component
     for seg in SEGMENT_LABELS:
@@ -147,7 +182,7 @@ def test_dashboard_app_routes_and_callbacks() -> None:
         payload = resp.get_json()
         assert len(payload["response"]["subscription-churn-chart"]["figure"]["data"]) >= 1
 
-    # 3. High-risk customer table filter callback
+    # 3. High-risk customer table filter callback with active-only, sort_by, and Top N
     resp_table = client.post(
         "/_dash-update-component",
         json={
@@ -160,20 +195,29 @@ def test_dashboard_app_routes_and_callbacks() -> None:
             "inputs": [
                 {"id": "filter-risk-tier", "property": "value", "value": "High Risk"},
                 {"id": "filter-contract", "property": "value", "value": "Month-to-month"},
-                {"id": "filter-min-prob", "property": "value", "value": 0.50},
+                {"id": "filter-min-prob", "property": "value", "value": 0.40},
+                {"id": "active-only-switch", "property": "value", "value": True},
+                {"id": "filter-sort-by", "property": "value", "value": "expected_monthly_risk"},
+                {"id": "filter-top-n", "property": "value", "value": 50},
             ],
-            "changedPropIds": ["filter-min-prob.value"],
+            "changedPropIds": ["filter-top-n.value"],
             "state": [],
         },
     )
     assert resp_table.status_code == 200
     table_resp = resp_table.get_json()["response"]
     rows = table_resp["high-risk-table"]["data"]
-    assert len(rows) > 0
-    assert all(r["churn_probability"] >= 0.50 for r in rows)
+    assert 0 < len(rows) <= 50
+    assert all(r["churn_probability"] >= 0.40 for r in rows)
     assert all(r["Contract"] == "Month-to-month" for r in rows)
-    assert "Showing" in table_resp["table-summary-badge"]["children"]
-    assert "0.50" in table_resp["min-prob-label"]["children"]
+
+    # Verify rows are sorted descending by expected_monthly_risk and strictly active
+    active_ids = set(df.loc[df["actual_churn"] == 0, "customerID"])
+    assert all(r["customerID"] in active_ids for r in rows)
+    risks = [r["expected_monthly_risk"] for r in rows]
+    assert risks == sorted(risks, reverse=True)
+    assert "active (Churn=No)" in table_resp["table-summary-badge"]["children"]
+    assert "0.40" in table_resp["min-prob-label"]["children"]
 
     # 4. CSV download callback
     resp_dl = client.post(
@@ -187,14 +231,25 @@ def test_dashboard_app_routes_and_callbacks() -> None:
                 {"id": "filter-risk-tier", "property": "value", "value": "High Risk"},
                 {"id": "filter-contract", "property": "value", "value": "ALL"},
                 {"id": "filter-min-prob", "property": "value", "value": 0.60},
+                {"id": "active-only-switch", "property": "value", "value": True},
+                {"id": "filter-sort-by", "property": "value", "value": "expected_monthly_risk"},
+                {"id": "filter-top-n", "property": "value", "value": 100},
             ],
         },
     )
     assert resp_dl.status_code == 200
     dl_data = resp_dl.get_json()["response"]["download-filtered-csv"]["data"]
     assert dl_data["filename"] == "filtered_churn_risk_customers.csv"
-    assert "customerID" in dl_data["content"]
+    assert "expected_monthly_risk" in dl_data["content"]
 
     # Cross-check filter helper consistency
-    filtered = filter_customer_table(df, "High Risk", "Month-to-month", 0.50)
+    filtered, _, _ = filter_customer_table(
+        df,
+        "High Risk",
+        "Month-to-month",
+        0.40,
+        active_only=True,
+        sort_by="expected_monthly_risk",
+        top_n=50,
+    )
     assert len(filtered) == len(rows)
