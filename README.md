@@ -1,7 +1,6 @@
 # Customer Churn Intelligence & Retention System
 
 [![Python 3.10+](https://img.shields.io/badge/python-3.10+-blue.svg)](https://www.python.org/downloads/)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](#license--credits)
 
 An end-to-end churn analytics and prediction platform combining relational SQL diagnostics, leak-free scikit-learn machine learning pipelines, probability calibration, statistical uncertainty bounds, an interactive Plotly/Dash retention dashboard, and a stakeholder business report.
 
@@ -136,7 +135,7 @@ Prerequisites: **Python 3.10+** (verified on Python `3.11.7`) and **Git**.
 
 ```powershell
 # 1. Clone the repository and enter the project folder
-git clone <repository-url>
+git clone <TO FILL BY TEAM: GitHub repository URL>
 cd "Customer Churn Intelligence & Retention System"
 
 # 2. Create and activate an isolated virtual environment (Windows PowerShell)
@@ -242,5 +241,7 @@ The optional Phase 7 extension (**MLflow experiment tracking/model registry** an
 
 ## License & Credits
 
-- **License:** MIT License (code and documentation in this repository).
+- **Team / Authors:** `TO FILL BY TEAM: Add team member names and roles`
+- **GitHub Repository:** `TO FILL BY TEAM: Add GitHub repository URL`
+- **License:** `TO FILL BY TEAM: Confirm license choice (MIT License is suggested; the team must confirm before publishing)`
 - **Dataset Credit:** Public **IBM Telco Customer Churn** sample dataset (originally published via IBM Watson Analytics sample datasets).

@@ -3,7 +3,7 @@
 ## 1. Executive Summary & Context
 In subscription-based recurring revenue models (SaaS, telecom, digital media, subscription commerce), customer acquisition cost (CAC) typically exceeds annual contract values, requiring multi-period retention to achieve profitability. When customer churn escalates without warning, recurring revenue contracts and enterprise valuations degrade rapidly.
 
-The organization is experiencing elevated churn across several customer cohorts. Current retention efforts are largely reactive—customer success teams only intervene after a customer submits a cancellation request, at which point the probability of saving the account drops precipitously. To reverse this trend, leadership requires an enterprise-grade **Customer Churn Intelligence & Retention System** that proactively identifies at-risk accounts, isolates the root causes of disengagement, and prioritizes targeted retention campaigns.
+The organization is experiencing elevated churn across several customer cohorts. Current retention efforts are largely reactive—customer success teams only intervene after a customer submits a cancellation request, at which point the probability of saving the account drops precipitously. To reverse this trend, leadership requires an enterprise-grade **Customer Churn Intelligence & Retention System** that proactively identifies at-risk accounts, identifies factors associated with disengagement, and prioritizes targeted retention campaigns.
 
 ---
 
@@ -53,7 +53,7 @@ The objective of this project is to build an end-to-end, data-driven analytical 
 | **Executive Leadership (C-Suite / VP Revenue)** | High-level churn trends, retention ROI, macro-level contract vulnerabilities. | Resource allocation, pricing/packaging restructuring. |
 | **Customer Success / Account Managers** | Daily prioritized lists of high-risk accounts with specific churn drivers. | Proactive outreach, proactive onboarding support, technical remediation. |
 | **Marketing & Growth Operations** | Identification of sensitive customer segments for targeted retention offers. | Automated discount campaigns, loyalty rewards, contract upgrade incentives. |
-| **Product & Support Teams** | Root cause analysis of support ticket friction and feature-level discontent. | Product quality roadmap, billing workflow simplification. |
+| **Product & Support Teams** | Diagnostic analysis of service adoption, TechSupport gaps, and feature-level churn associations. | Product quality roadmap, billing workflow simplification. |
 
 ---
 

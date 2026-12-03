@@ -113,7 +113,7 @@ Household ties are associated with stronger retention: couples with dependents c
 ### How the Model Works
 We evaluated four model types (Logistic Regression, Support Vector Machine, Decision Tree, and K-Nearest Neighbors) on 80% of the data (`5,634` customers) and held out **20% (`1,409` customers, containing `374` actual churners)** strictly unseen until final testing.
 
-We selected **Calibrated Logistic Regression** because its ranking accuracy was statistically indistinguishable from the best alternative (SVM differed by `0.0007` in cross-validation PR-AUC), while Logistic Regression is transparent, fast, lightweight (`45.2 KB`), and assigns well-calibrated churn probabilities (`26.77%` average predicted risk vs `26.54%` actual test churn; Expected Calibration Error = `2.18%`).
+We selected **Calibrated Logistic Regression** because its ranking performance was virtually identical to the best alternative within cross-validation fold variation (SVM differed by `0.0007` in cross-validation PR-AUC against a fold standard deviation of `±0.019`), while Logistic Regression is transparent, fast, lightweight (`45.2 KB`), and assigns well-calibrated churn probabilities (`26.77%` average predicted risk vs `26.54%` actual test churn; Expected Calibration Error = `2.18%`).
 
 ### Performance on Unseen Test Customers (`1,409` Accounts)
 Using an operating alert threshold of **`0.3036`** (chosen strictly on training cross-validation folds to catch at least `75%` of churners):
@@ -146,7 +146,7 @@ The `0.3036` threshold balances two opposing costs: missing a leaving customer l
 
 1. **Month-to-Month Contract Migration Pilot**
    - *Supporting Association:* Month-to-month customers churned at **42.71%** vs. **11.27%** on one-year contracts (`88.6%` of total company churn).
-   - *Action & A/B Test:* Target active high-risk month-to-month customers (prioritized by `Churn Probability × Monthly Charges`) with an A/B test comparing a **one-year lock-in incentive** (e.g., first-month partial credit or bundled loyalty perk) against a control group to measure whether contract migration causes lower churn.
+   - *Action & A/B Test:* Target active high-risk month-to-month customers (prioritized by `Churn Probability × Monthly Charges`) with an A/B test comparing a **one-year lock-in incentive** (e.g., first-month partial credit or bundled loyalty perk) against a control group to evaluate whether contract migration is associated with lower churn in a controlled trial.
 
 2. **First-Year Fiber Optic Onboarding & TechSupport Trial**
    - *Supporting Association:* First-year subscribers (`0–12 months`) churned at **47.44%**, and Fiber Optic subscribers without TechSupport churned at **49.37%** (vs. **22.63%** with TechSupport).
