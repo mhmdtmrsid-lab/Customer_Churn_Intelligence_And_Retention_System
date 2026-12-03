@@ -379,6 +379,52 @@
       "brier_baseline": 0.195,
       "brier_skill_score_pct": 29.24,
       "ece_pct": 2.18
+    },
+    "subgroup_fairness": {
+      "by_gender": [
+        {
+          "gender": "Female",
+          "test_n": 687,
+          "actual_churners": 193,
+          "observed_churn_rate_pct": 28.09,
+          "flagged_count": 262,
+          "flagged_rate_pct": 38.14,
+          "recall_pct": 75.13,
+          "precision_pct": 55.34
+        },
+        {
+          "gender": "Male",
+          "test_n": 722,
+          "actual_churners": 181,
+          "observed_churn_rate_pct": 25.07,
+          "flagged_count": 276,
+          "flagged_rate_pct": 38.23,
+          "recall_pct": 76.24,
+          "precision_pct": 50.0
+        }
+      ],
+      "by_senior_citizen": [
+        {
+          "SeniorCitizen": "No",
+          "test_n": 1187,
+          "actual_churners": 276,
+          "observed_churn_rate_pct": 23.25,
+          "flagged_count": 391,
+          "flagged_rate_pct": 32.94,
+          "recall_pct": 70.29,
+          "precision_pct": 49.62
+        },
+        {
+          "SeniorCitizen": "Yes",
+          "test_n": 222,
+          "actual_churners": 98,
+          "observed_churn_rate_pct": 44.14,
+          "flagged_count": 147,
+          "flagged_rate_pct": 66.22,
+          "recall_pct": 90.82,
+          "precision_pct": 60.54
+        }
+      ]
     }
   },
   "oof_all_customer_diagnostics": {

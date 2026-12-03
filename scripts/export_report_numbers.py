@@ -76,6 +76,45 @@ def _group_churn_table(df: pd.DataFrame, cols: List[str]) -> List[Dict[str, Any]
     return records
 
 
+def _compute_subgroup_test_metrics(
+    X_test: pd.DataFrame,
+    y_test: pd.Series,
+    y_test_pred: np.ndarray,
+    group_col: str,
+) -> List[Dict[str, Any]]:
+    """Compute held-out test recall, precision, and flagged rate per subgroup."""
+    df_sub = pd.DataFrame(
+        {
+            "group": X_test[group_col].values,
+            "y_true": np.array(y_test, dtype=int),
+            "y_pred": np.array(y_test_pred, dtype=int),
+        }
+    )
+    rows = []
+    for grp_val, grp_df in df_sub.groupby("group"):
+        n_grp = int(len(grp_df))
+        n_churn = int(grp_df["y_true"].sum())
+        n_flagged = int(grp_df["y_pred"].sum())
+        tp = int(((grp_df["y_true"] == 1) & (grp_df["y_pred"] == 1)).sum())
+        recall = (tp / n_churn) if n_churn > 0 else 0.0
+        precision = (tp / n_flagged) if n_flagged > 0 else 0.0
+        flagged_rate = (n_flagged / n_grp) if n_grp > 0 else 0.0
+        observed_churn_rate = (n_churn / n_grp) if n_grp > 0 else 0.0
+        rows.append(
+            {
+                group_col: str(grp_val),
+                "test_n": n_grp,
+                "actual_churners": n_churn,
+                "observed_churn_rate_pct": round(observed_churn_rate * 100.0, 2),
+                "flagged_count": n_flagged,
+                "flagged_rate_pct": round(flagged_rate * 100.0, 2),
+                "recall_pct": round(recall * 100.0, 2),
+                "precision_pct": round(precision * 100.0, 2),
+            }
+        )
+    return rows
+
+
 def _extract_sql_verification(db_path: Path, sql_path: Path) -> Dict[str, Any]:
     """Run key verification queries against churn.db to ensure SQL parity."""
     if not db_path.exists():
@@ -224,6 +263,12 @@ def build_report_numbers() -> Dict[str, Any]:
             "brier_baseline": brier_baseline,
             "brier_skill_score_pct": round(test_bss * 100.0, 2),
             "ece_pct": round(test_ece * 100.0, 2),
+        },
+        "subgroup_fairness": {
+            "by_gender": _compute_subgroup_test_metrics(X_test, y_test, y_test_pred, "gender"),
+            "by_senior_citizen": _compute_subgroup_test_metrics(
+                X_test, y_test, y_test_pred, "SeniorCitizen"
+            ),
         },
     }
 
