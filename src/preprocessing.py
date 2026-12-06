@@ -91,8 +91,11 @@ def clean_telco_data(
     """
     df_clean = df.copy()
 
-    # Determine whether columns are PascalCase (raw CSV) or snake_case (database view)
-    is_pascal_case = "customerID" in df_clean.columns
+    # Determine whether columns are PascalCase (raw CSV / single-customer dict) or snake_case (database view)
+    is_pascal_case = any(
+        col in df_clean.columns
+        for col in ("customerID", "TotalCharges", "SeniorCitizen", "MultipleLines", "InternetService")
+    )
 
     total_charges_col = "TotalCharges" if is_pascal_case else "total_charges"
     tenure_col = "tenure" if is_pascal_case else "tenure_months"
