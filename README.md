@@ -93,7 +93,8 @@ Customer Churn Intelligence & Retention System/
 │   ├── create_eda_notebook.py                 # Generates notebooks/01_data_cleaning_eda.ipynb
 │   ├── create_modeling_notebook.py            # Generates notebooks/02_modeling.ipynb
 │   ├── run_phase4_evaluation.py               # Calibration curve, ECE, BSS & bootstrap CIs
-│   └── export_report_numbers.py               # Exports verified numbers to report_numbers.json
+│   ├── export_report_numbers.py               # Exports verified numbers to report_numbers.json
+│   └── verify_predict_panel.py                # Verifies Predict panel matches saved joblib model
 ├── notebooks/
 │   ├── 01_data_cleaning_eda.ipynb             # Executed cleaning & EDA notebook
 │   └── 02_modeling.ipynb                      # Executed modeling, tuning & evaluation notebook
@@ -246,6 +247,13 @@ The **Predict a Customer** tab (`dashboard/predict_panel.py`) lets analysts and 
 - **Deterministic Execution:** `RANDOM_STATE = 42` in [src/config.py](src/config.py) governs the 80/20 stratified split, 5-fold `StratifiedKFold`, hyperparameter search, OOF scoring, and 2,000-iteration bootstrap resampling.
 - **Pinned Dependencies:** Package versions in [requirements.txt](requirements.txt) (including `dash==4.5.0`, `plotly==7.1.0`, `dash-bootstrap-components==2.0.4`) are pinned/bounded for reproducible installs.
 - **Clean-Environment Verification:** Verified by building a fresh temporary virtual environment from `requirements.txt` and executing `python -m src.score_all` and `pytest -v tests/test_dashboard_data.py` end-to-end.
+
+### Verification
+Verify that the **Predict a Customer** panel calls the real saved champion pipeline (`models/best_churn_model.joblib`) across 50 sampled customers (`random_state=42`):
+```powershell
+.\.venv\Scripts\python.exe scripts/verify_predict_panel.py
+```
+This checks that rounded 4-decimal panel probabilities match direct `joblib` `predict_proba` outputs with zero discrepancy and that unrounded differences stay within the theoretical `5e-5` 4-decimal rounding bound.
 
 ---
 
