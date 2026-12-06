@@ -219,6 +219,7 @@ All numbers below are sourced directly from [reports/report_numbers.json](report
 ## Interactive Dashboard
 
 ![Executive Churn Dashboard](docs/dashboard_screenshot.png)
+![Executive Churn Dashboard](docs/predict_panel_screenshot.png)
 
 The dashboard (`dashboard/app.py`) reads only pre-computed out-of-fold predictions from `data/processed/scored_customers.csv` (regenerated via `.\.venv\Scripts\python.exe -m src.score_all`; gitignored because it contains customer-level records). Zero model training or fitting occurs in callbacks.
 
