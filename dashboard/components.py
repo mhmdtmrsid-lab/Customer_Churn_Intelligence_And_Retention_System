@@ -2,7 +2,7 @@
 
 import sys
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 # Ensure project root is importable when running `python dashboard/app.py`
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -15,6 +15,8 @@ import pandas as pd
 import plotly.graph_objects as go
 from dash import dash_table, dcc, html
 from dash.dash_table.Format import Format, Scheme
+
+from dashboard.predict_panel import build_predict_panel
 
 # Consistent Light-Theme Palette
 PALETTE = {
@@ -707,63 +709,50 @@ def build_high_risk_table_section(
     )
 
 
-def build_layout(df: pd.DataFrame, decision_threshold: float) -> dbc.Container:
-    """Assemble the complete light-themed responsive Dash layout."""
+def build_layout(
+    df: pd.DataFrame,
+    decision_threshold: float,
+    model_payload: Optional[Dict[str, Any]] = None,
+    model_error_msg: Optional[str] = None,
+) -> dbc.Container:
+    """Assemble the complete light-themed responsive Dash layout with tabs."""
     default_kpis = compute_kpis(
         df, decision_threshold=decision_threshold, active_only=True
     )
+    monthly_min = float(df["MonthlyCharges"].min())
+    monthly_max = float(df["MonthlyCharges"].max())
 
-    return dbc.Container(
+    overview_tab_content = html.Div(
         [
-            # Header + Active-Only Control Switch
+            # Active-Only Control Bar
             dbc.Row(
-                [
-                    dbc.Col(
-                        [
-                            html.H2(
-                                "Customer Churn Intelligence & Retention Dashboard",
-                                className="fw-bold mb-1",
-                                style={"color": PALETTE["text_primary"]},
-                            ),
-                            html.P(
-                                "Out-of-fold calibrated risk analytics powered by L1 Logistic Regression "
-                                "(PR-AUC: 0.6530 OOF | ROC-AUC: 0.8450 OOF | ECE: 1.30%)",
-                                className="mb-0",
-                                style={"color": PALETTE["text_muted"], "fontSize": "0.92rem"},
-                            ),
-                        ],
-                        lg=7,
-                        className="py-3",
-                    ),
-                    dbc.Col(
-                        dbc.Card(
-                            dbc.CardBody(
-                                [
-                                    dbc.Switch(
-                                        id="active-only-switch",
-                                        label="Active customers only (Churn = No)",
-                                        value=True,
-                                        className="fw-semibold mb-0",
-                                    ),
-                                    html.Small(
-                                        "Applies to Retention KPIs & Watchlist (charts remain historical across all 7,043)",
-                                        style={"color": PALETTE["text_muted"], "fontSize": "0.75rem"},
-                                    ),
-                                ],
-                                style={"padding": "0.65rem 0.95rem"},
-                            ),
-                            className="shadow-sm my-2",
-                            style={
-                                "backgroundColor": "#eff6ff",
-                                "border": "1px solid #bfdbfe",
-                                "borderRadius": "8px",
-                            },
+                dbc.Col(
+                    dbc.Card(
+                        dbc.CardBody(
+                            [
+                                dbc.Switch(
+                                    id="active-only-switch",
+                                    label="Active customers only (Churn = No)",
+                                    value=True,
+                                    className="fw-semibold mb-0",
+                                ),
+                                html.Small(
+                                    "Applies to Retention KPIs & Watchlist (charts remain historical across all 7,043)",
+                                    style={"color": PALETTE["text_muted"], "fontSize": "0.75rem"},
+                                ),
+                            ],
+                            className="d-flex flex-wrap justify-content-between align-items-center",
+                            style={"padding": "0.65rem 0.95rem"},
                         ),
-                        lg=5,
-                        className="d-flex align-items-center justify-content-lg-end",
+                        className="shadow-sm my-3",
+                        style={
+                            "backgroundColor": "#eff6ff",
+                            "border": "1px solid #bfdbfe",
+                            "borderRadius": "8px",
+                        },
                     ),
-                ],
-                className="mb-2 border-bottom align-items-center",
+                    width=12,
+                )
             ),
             # Row 1: Dynamic KPI Row
             html.Div(
@@ -920,6 +909,58 @@ def build_layout(df: pd.DataFrame, decision_threshold: float) -> dbc.Container:
             ),
             # Row 4: High-Risk Customer Table
             build_high_risk_table_section(df, decision_threshold=decision_threshold),
+        ]
+    )
+
+    predict_tab_content = build_predict_panel(
+        model_payload=model_payload,
+        monthly_min=monthly_min,
+        monthly_max=monthly_max,
+        model_error_msg=model_error_msg,
+    )
+
+    return dbc.Container(
+        [
+            # Header
+            dbc.Row(
+                dbc.Col(
+                    [
+                        html.H2(
+                            "Customer Churn Intelligence & Retention Dashboard",
+                            className="fw-bold mb-1",
+                            style={"color": PALETTE["text_primary"]},
+                        ),
+                        html.P(
+                            "Out-of-fold calibrated risk analytics powered by L1 Logistic Regression "
+                            "(PR-AUC: 0.6530 OOF | ROC-AUC: 0.8450 OOF | ECE: 1.30%)",
+                            className="mb-0",
+                            style={"color": PALETTE["text_muted"], "fontSize": "0.92rem"},
+                        ),
+                    ],
+                    className="py-3",
+                ),
+                className="mb-2 border-bottom",
+            ),
+            # Top-Level Navigation Tabs
+            dbc.Tabs(
+                [
+                    dbc.Tab(
+                        overview_tab_content,
+                        label="Portfolio Overview & Watchlist",
+                        tab_id="tab-overview",
+                        label_style={"fontWeight": "600"},
+                    ),
+                    dbc.Tab(
+                        predict_tab_content,
+                        label="Predict a Customer",
+                        tab_id="tab-predict",
+                        label_style={"fontWeight": "600"},
+                    ),
+                ],
+                id="main-dashboard-tabs",
+                active_tab="tab-overview",
+                className="mb-2",
+            ),
             # Footer
             html.Footer(
                 html.P(
