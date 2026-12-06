@@ -93,7 +93,8 @@ Customer Churn Intelligence & Retention System/
 │   ├── create_eda_notebook.py                 # Generates notebooks/01_data_cleaning_eda.ipynb
 │   ├── create_modeling_notebook.py            # Generates notebooks/02_modeling.ipynb
 │   ├── run_phase4_evaluation.py               # Calibration curve, ECE, BSS & bootstrap CIs
-│   └── export_report_numbers.py               # Exports verified numbers to report_numbers.json
+│   ├── export_report_numbers.py               # Exports verified numbers to report_numbers.json
+│   └── verify_predict_panel.py                # Verifies Predict panel matches saved joblib model
 ├── notebooks/
 │   ├── 01_data_cleaning_eda.ipynb             # Executed cleaning & EDA notebook
 │   └── 02_modeling.ipynb                      # Executed modeling, tuning & evaluation notebook
@@ -110,9 +111,11 @@ Customer Churn Intelligence & Retention System/
 │   ├── __init__.py
 │   ├── app.py                                 # Plotly/Dash server entry point
 │   ├── components.py                          # KPI cards, Plotly charts & DataTable layout
-│   └── callbacks.py                           # Active-only toggle, chart & watchlist callbacks
+│   ├── callbacks.py                           # Active-only toggle, chart & watchlist callbacks
+│   └── predict_panel.py                       # 'Predict a Customer' scoring form & Top Factors
 ├── tests/
-│   └── test_dashboard_data.py                 # Scored table, active KPI & Dash callback tests
+│   ├── test_dashboard_data.py                 # Scored table, active KPI & Dash callback tests
+│   └── test_predict_panel.py                  # Single-customer prediction & preset callback tests
 ├── models/
 │   └── best_churn_model.joblib                # Persisted calibrated L1 Logistic Regression (45.2 KB)
 ├── reports/
@@ -176,8 +179,8 @@ pip install -r requirements.txt
 # 8. Export verified numbers to reports/report_numbers.json
 .\.venv\Scripts\python.exe scripts/export_report_numbers.py
 
-# 9. Run automated data integrity & dashboard callback tests
-.\.venv\Scripts\python.exe -m pytest -v tests/test_dashboard_data.py
+# 9. Run automated data integrity, dashboard & prediction panel tests
+.\.venv\Scripts\python.exe -m pytest -v
 
 # 10. Launch the interactive Plotly/Dash dashboard (http://127.0.0.1:8050/)
 .\.venv\Scripts\python.exe dashboard/app.py
@@ -223,6 +226,20 @@ The dashboard (`dashboard/app.py`) reads only pre-computed out-of-fold predictio
 - **Active-Only Retention Scope (`Churn = No`, Default Switch ON):** Out of **5,174** active customers, **1,240** (`23.97%`) score above `0.3036`, representing **`$68,848.97`** Expected Monthly Revenue at Risk across all active accounts (**`$46,556.99`** among the `1,240` flagged active accounts; **`$6,677.48`** in the Top 100 prioritized watchlist). *Probabilities for already-churned customers are used only to validate the model; the retention list targets active customers.*
 - **Watchlist Controls:** Includes an **Active customers only (`Churn = No`)** switch, historical segment/subscription/tenure charts, Risk Tier & Contract filters, minimum probability slider, **Prioritize / Sort By** (`Expected Monthly Risk ($)` or `Churn Probability`), **Top N Customers** selector, and **Download Filtered CSV**.
 
+### Predict a Customer
+
+The **Predict a Customer** tab (`dashboard/predict_panel.py`) lets analysts and retention managers score individual customer profiles on demand using the persisted champion artifact (`models/best_churn_model.joblib`, loaded once at app startup via `src/predict.py` with zero runtime training).
+
+- **How to Use:**
+  1. Launch `.\.venv\Scripts\python.exe dashboard/app.py`, open `http://127.0.0.1:8050/`, and select the **Predict a Customer** tab.
+  2. Enter customer attributes across Demographics, Contract & Billing (`tenure` 0–72 slider, `MonthlyCharges` `$18.25–$118.75`, and `TotalCharges` defaulting automatically to `tenure × MonthlyCharges` with manual override allowed), and Services & Add-ons (setting `InternetService = No` automatically disables add-on inputs and forces them to `No`), or click **Typical high-risk profile** / **Typical low-risk profile** to populate the form.
+  3. Click **Predict** to view the calibrated churn probability (`%`), training-derived risk tier (`Low < 0.0809`, `Medium 0.0809–0.3036`, `High >= 0.3036`), comparisons vs. the `26.54%` dataset rate and `0.3036` threshold, and **Top Factors** (`coefficient × transformed feature value` averaged across the 5 calibrated Logistic Regression base estimators).
+- **Limitations:**
+  - Predictions come from a model trained on public IBM Telco sample data. They estimate churn risk and are not guaranteed outcomes.
+  - Top factor bars reflect **model contribution (association), not a causal effect**—changing a single feature in the form does not prove real-world retention causation without an A/B test.
+  - If `models/best_churn_model.joblib` is missing, the app starts safely and shows an alert instructing you to run `python -m src.train`.
+- **Panel Screenshot:** `TO FILL BY TEAM: Capture docs/predict_panel_screenshot.png from the "Predict a Customer" tab and embed it here with ![Predict a Customer Panel](docs/predict_panel_screenshot.png)`
+
 ---
 
 ## Reproducibility & Testing
@@ -230,6 +247,13 @@ The dashboard (`dashboard/app.py`) reads only pre-computed out-of-fold predictio
 - **Deterministic Execution:** `RANDOM_STATE = 42` in [src/config.py](src/config.py) governs the 80/20 stratified split, 5-fold `StratifiedKFold`, hyperparameter search, OOF scoring, and 2,000-iteration bootstrap resampling.
 - **Pinned Dependencies:** Package versions in [requirements.txt](requirements.txt) (including `dash==4.5.0`, `plotly==7.1.0`, `dash-bootstrap-components==2.0.4`) are pinned/bounded for reproducible installs.
 - **Clean-Environment Verification:** Verified by building a fresh temporary virtual environment from `requirements.txt` and executing `python -m src.score_all` and `pytest -v tests/test_dashboard_data.py` end-to-end.
+
+### Verification
+Verify that the **Predict a Customer** panel calls the real saved champion pipeline (`models/best_churn_model.joblib`) across 50 sampled customers (`random_state=42`):
+```powershell
+.\.venv\Scripts\python.exe scripts/verify_predict_panel.py
+```
+This checks that rounded 4-decimal panel probabilities match direct `joblib` `predict_proba` outputs with zero discrepancy and that unrounded differences stay within the theoretical `5e-5` 4-decimal rounding bound.
 
 ---
 

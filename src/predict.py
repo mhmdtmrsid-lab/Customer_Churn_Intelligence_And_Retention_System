@@ -121,11 +121,16 @@ def predict_churn_batch(
     else:
         df_clean = df.copy()
 
-    # Drop non-feature columns
-    cols_to_drop = ["customerID", "customer_id", "Churn", "churn", "churn_value"]
-    feature_cols = [c for c in df_clean.columns if c not in cols_to_drop]
-
-    X_features = df_clean[feature_cols]
+    # Select model's expected feature columns when available in payload
+    model_feature_cols = list(model_payload.get("numeric_features", [])) + list(
+        model_payload.get("categorical_features", [])
+    )
+    if model_feature_cols and all(c in df_clean.columns for c in model_feature_cols):
+        X_features = df_clean[model_feature_cols]
+    else:
+        cols_to_drop = ["customerID", "customer_id", "Churn", "churn", "churn_value"]
+        feature_cols = [c for c in df_clean.columns if c not in cols_to_drop]
+        X_features = df_clean[feature_cols]
 
     # Predict probabilities using calibrated pipeline
     probabilities = pipeline.predict_proba(X_features)[:, 1]
