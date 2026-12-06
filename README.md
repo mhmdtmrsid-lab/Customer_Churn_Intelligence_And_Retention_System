@@ -7,6 +7,7 @@ An end-to-end churn analytics and prediction platform combining relational SQL d
 ---
 
 ## Table of Contents
+- [Quick Start for Windows (no programming needed)](#quick-start-for-windows-no-programming-needed)
 - [Overview & Business Problem](#overview--business-problem)
 - [Dataset Provenance & Relational Architecture](#dataset-provenance--relational-architecture)
 - [Data Limitations & Analytical Scope](#data-limitations--analytical-scope)
@@ -19,6 +20,24 @@ An end-to-end churn analytics and prediction platform combining relational SQL d
 - [Reproducibility & Testing](#reproducibility--testing)
 - [Optional Extension Status (Phase 7)](#optional-extension-status-phase-7)
 - [License & Credits](#license--credits)
+
+---
+
+## Quick Start for Windows (no programming needed)
+
+1. **Install Python once:** Download **Python 3.10, 3.11, or 3.12** (developed and tested on Python `3.11`; `3.13+` is not supported by pinned ML packages) from [python.org/downloads](https://www.python.org/downloads/). During setup, make sure to tick **"Add python.exe to PATH"**.
+2. **Download the project:** On GitHub, click **Code** $\rightarrow$ **Download ZIP**, then extract the ZIP folder anywhere on your computer.
+3. **Launch the app:** Open the extracted folder and double-click **`run_windows.bat`**.
+   - The first run automatically creates `.venv`, installs dependencies, builds the database, and scores the customers (this takes several minutes).
+   - Later runs skip setup and data steps and start in seconds.
+4. **Use & stop:** Your default browser opens automatically at `http://127.0.0.1:8050/`. Close the black console window (or press `Ctrl+C`) to stop the dashboard.
+
+### Windows Troubleshooting
+- **Windows SmartScreen / antivirus warning on downloaded `.bat` files:** Click **"More info"** and then **"Run anyway"** (only if you trust the repository source).
+- **Python not found or unsupported version:** Confirm Python `3.10–3.12` (recommended `3.11`) is installed with **"Add python.exe to PATH"** checked, then re-open `run_windows.bat`.
+- **Port `8050` already in use:** Close any previous dashboard console window; if `8050` remains busy, `run_windows.bat` automatically picks the next free port (`8051+`).
+- **Slow first start:** Package installation and out-of-fold customer scoring only run once on initial setup (tracked via `.venv\.req_hash` and `data/processed/`).
+- **No internet during first install:** Internet access is required on the first run to download packages from PyPI; once `.venv` is installed, subsequent runs work offline.
 
 ---
 
@@ -77,6 +96,8 @@ To mirror enterprise relational reporting without fabricating data, the raw CSV 
 ```text
 Customer Churn Intelligence & Retention System/
 ├── README.md                                  # Master project documentation
+├── run_windows.bat                            # One-click Windows launcher for non-programmers
+├── .gitattributes                             # Enforces CRLF line endings for .bat launchers
 ├── requirements.txt                           # Pinned Python dependencies
 ├── .gitignore                                 # Ignores venv, caches, processed CSV/DBs
 ├── data/

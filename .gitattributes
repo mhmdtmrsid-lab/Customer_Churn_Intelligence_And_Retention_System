@@ -1,0 +1,5 @@
+# Auto-detect text files and normalize line endings
+* text=auto
+
+# Keep Windows batch launchers with CRLF line endings
+*.bat text eol=crlf
