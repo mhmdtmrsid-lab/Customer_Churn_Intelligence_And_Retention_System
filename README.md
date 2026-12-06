@@ -110,9 +110,11 @@ Customer Churn Intelligence & Retention System/
 │   ├── __init__.py
 │   ├── app.py                                 # Plotly/Dash server entry point
 │   ├── components.py                          # KPI cards, Plotly charts & DataTable layout
-│   └── callbacks.py                           # Active-only toggle, chart & watchlist callbacks
+│   ├── callbacks.py                           # Active-only toggle, chart & watchlist callbacks
+│   └── predict_panel.py                       # 'Predict a Customer' scoring form & Top Factors
 ├── tests/
-│   └── test_dashboard_data.py                 # Scored table, active KPI & Dash callback tests
+│   ├── test_dashboard_data.py                 # Scored table, active KPI & Dash callback tests
+│   └── test_predict_panel.py                  # Single-customer prediction & preset callback tests
 ├── models/
 │   └── best_churn_model.joblib                # Persisted calibrated L1 Logistic Regression (45.2 KB)
 ├── reports/
@@ -176,8 +178,8 @@ pip install -r requirements.txt
 # 8. Export verified numbers to reports/report_numbers.json
 .\.venv\Scripts\python.exe scripts/export_report_numbers.py
 
-# 9. Run automated data integrity & dashboard callback tests
-.\.venv\Scripts\python.exe -m pytest -v tests/test_dashboard_data.py
+# 9. Run automated data integrity, dashboard & prediction panel tests
+.\.venv\Scripts\python.exe -m pytest -v
 
 # 10. Launch the interactive Plotly/Dash dashboard (http://127.0.0.1:8050/)
 .\.venv\Scripts\python.exe dashboard/app.py
@@ -222,6 +224,20 @@ The dashboard (`dashboard/app.py`) reads only pre-computed out-of-fold predictio
 - **All-Customer OOF Validation (`N=7,043`):** Mean OOF probability **26.55%** (vs. **26.54%** observed), OOF Brier **0.1357** (`+30.40%` BSS), OOF ECE **1.30%**, OOF ROC-AUC **0.8450**, OOF PR-AUC **0.6530**.
 - **Active-Only Retention Scope (`Churn = No`, Default Switch ON):** Out of **5,174** active customers, **1,240** (`23.97%`) score above `0.3036`, representing **`$68,848.97`** Expected Monthly Revenue at Risk across all active accounts (**`$46,556.99`** among the `1,240` flagged active accounts; **`$6,677.48`** in the Top 100 prioritized watchlist). *Probabilities for already-churned customers are used only to validate the model; the retention list targets active customers.*
 - **Watchlist Controls:** Includes an **Active customers only (`Churn = No`)** switch, historical segment/subscription/tenure charts, Risk Tier & Contract filters, minimum probability slider, **Prioritize / Sort By** (`Expected Monthly Risk ($)` or `Churn Probability`), **Top N Customers** selector, and **Download Filtered CSV**.
+
+### Predict a Customer
+
+The **Predict a Customer** tab (`dashboard/predict_panel.py`) lets analysts and retention managers score individual customer profiles on demand using the persisted champion artifact (`models/best_churn_model.joblib`, loaded once at app startup via `src/predict.py` with zero runtime training).
+
+- **How to Use:**
+  1. Launch `.\.venv\Scripts\python.exe dashboard/app.py`, open `http://127.0.0.1:8050/`, and select the **Predict a Customer** tab.
+  2. Enter customer attributes across Demographics, Contract & Billing (`tenure` 0–72 slider, `MonthlyCharges` `$18.25–$118.75`, and `TotalCharges` defaulting automatically to `tenure × MonthlyCharges` with manual override allowed), and Services & Add-ons (setting `InternetService = No` automatically disables add-on inputs and forces them to `No`), or click **Typical high-risk profile** / **Typical low-risk profile** to populate the form.
+  3. Click **Predict** to view the calibrated churn probability (`%`), training-derived risk tier (`Low < 0.0809`, `Medium 0.0809–0.3036`, `High >= 0.3036`), comparisons vs. the `26.54%` dataset rate and `0.3036` threshold, and **Top Factors** (`coefficient × transformed feature value` averaged across the 5 calibrated Logistic Regression base estimators).
+- **Limitations:**
+  - Predictions come from a model trained on public IBM Telco sample data. They estimate churn risk and are not guaranteed outcomes.
+  - Top factor bars reflect **model contribution (association), not a causal effect**—changing a single feature in the form does not prove real-world retention causation without an A/B test.
+  - If `models/best_churn_model.joblib` is missing, the app starts safely and shows an alert instructing you to run `python -m src.train`.
+- **Panel Screenshot:** `TO FILL BY TEAM: Capture docs/predict_panel_screenshot.png from the "Predict a Customer" tab and embed it here with ![Predict a Customer Panel](docs/predict_panel_screenshot.png)`
 
 ---
 
